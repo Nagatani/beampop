@@ -9,8 +9,7 @@
     :root {
       --bg: #0b1120;
       --surface: #1e293b;
-      --surface-hover: #273549;
-      --border: rgba(148, 163, 184, 0.2);
+      --border: rgba(148, 163, 184, 0.22);
       --text: #f8fafc;
       --text-muted: #94a3b8;
       --accent: #38bdf8;
@@ -43,8 +42,8 @@
       min-height: 100dvh;
       max-width: 520px;
       margin: 0 auto;
-      padding: max(18px, env(safe-area-inset-top)) 16px max(20px, env(safe-area-inset-bottom));
-      gap: 18px;
+      padding: max(16px, env(safe-area-inset-top)) 16px max(18px, env(safe-area-inset-bottom));
+      gap: 14px;
     }
 
     header {
@@ -122,14 +121,14 @@
       margin: 0;
       text-align: center;
       color: var(--text-muted);
-      font-size: 0.9rem;
+      font-size: 0.88rem;
     }
 
     .grid {
       flex: 1;
       display: grid;
       grid-template-columns: repeat(2, 1fr);
-      gap: 14px;
+      gap: 12px;
       align-content: start;
     }
 
@@ -140,8 +139,8 @@
       align-items: center;
       justify-content: center;
       gap: 10px;
-      min-height: 124px;
-      padding: 18px 12px;
+      min-height: 118px;
+      padding: 16px 12px;
       border-radius: 22px;
       border: 1px solid var(--border);
       background: linear-gradient(180deg, rgba(30, 41, 59, 0.92), rgba(15, 23, 42, 0.92));
@@ -151,14 +150,12 @@
       box-shadow: 0 8px 24px rgba(2, 6, 23, 0.35);
       transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1),
                   border-color 0.15s ease,
-                  background-color 0.15s ease,
                   opacity 0.15s ease;
-      overflow: visible;
     }
 
     .reaction-btn:last-child:nth-child(odd) {
       grid-column: 1 / -1;
-      min-height: 108px;
+      min-height: 100px;
       flex-direction: row;
       gap: 16px;
     }
@@ -166,7 +163,7 @@
     .reaction-btn:active,
     .reaction-btn.pop {
       transform: scale(0.93);
-      border-color: rgba(56, 189, 248, 0.7);
+      border-color: rgba(56, 189, 248, 0.75);
       background: linear-gradient(180deg, rgba(39, 53, 73, 0.98), rgba(30, 41, 59, 0.95));
     }
 
@@ -180,23 +177,112 @@
     }
 
     .emoji {
-      font-size: 2.75rem;
+      font-size: 2.65rem;
       line-height: 1;
       filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.3));
     }
 
+    .reaction-img {
+      width: 56px;
+      height: 56px;
+      object-fit: contain;
+      border-radius: 10px;
+      filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.35));
+      pointer-events: none;
+    }
+
+    .reaction-text-badge {
+      display: inline-block;
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.25), rgba(129, 140, 248, 0.25));
+      border: 1px solid rgba(56, 189, 248, 0.5);
+      font-size: 1.05rem;
+      font-weight: 800;
+      color: #e0f2fe;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
     .label {
-      font-size: 0.95rem;
+      font-size: 0.92rem;
       font-weight: 700;
       letter-spacing: 0.01em;
+    }
+
+    .text-composer {
+      display: flex;
+      gap: 8px;
+      padding: 10px;
+      border-radius: 18px;
+      background: rgba(30, 41, 59, 0.78);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+    }
+
+    .text-composer.hidden {
+      display: none;
+    }
+
+    .text-input {
+      flex: 1;
+      min-width: 0;
+      padding: 10px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: rgba(15, 23, 42, 0.85);
+      color: var(--text);
+      font: inherit;
+      font-size: 0.95rem;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+
+    .text-input:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+
+    .send-btn {
+      padding: 10px 16px;
+      border-radius: 12px;
+      border: none;
+      background: linear-gradient(135deg, #38bdf8, #6366f1);
+      color: #ffffff;
+      font: inherit;
+      font-size: 0.9rem;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: transform 0.1s ease, opacity 0.15s ease;
+    }
+
+    .send-btn:active {
+      transform: scale(0.95);
+    }
+
+    .send-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
     }
 
     .float-feedback {
       position: fixed;
       pointer-events: none;
-      font-size: 2rem;
+      font-size: 1.9rem;
+      font-weight: 800;
+      color: #f8fafc;
       z-index: 100;
       animation: popUp 0.75s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    .float-feedback img {
+      width: 44px;
+      height: 44px;
+      object-fit: contain;
     }
 
     @keyframes popUp {
@@ -206,7 +292,7 @@
       }
       40% {
         opacity: 1;
-        transform: translate(-50%, -120%) scale(1.25);
+        transform: translate(-50%, -120%) scale(1.2);
       }
       100% {
         opacity: 0;
@@ -218,7 +304,7 @@
       text-align: center;
       font-size: 0.78rem;
       color: var(--text-muted);
-      padding-top: 4px;
+      padding-top: 2px;
     }
   </style>
 </head>
@@ -237,28 +323,19 @@
 
     <p class="subtitle">タップして講義画面にリアクションを送ろう</p>
 
-    <section class="grid" aria-label="リアクションボタン">
-      <button type="button" class="reaction-btn" data-emoji="👏">
-        <span class="emoji" aria-hidden="true">👏</span>
-        <span class="label">拍手</span>
-      </button>
-      <button type="button" class="reaction-btn" data-emoji="💡">
-        <span class="emoji" aria-hidden="true">💡</span>
-        <span class="label">なるほど</span>
-      </button>
-      <button type="button" class="reaction-btn" data-emoji="❓">
-        <span class="emoji" aria-hidden="true">❓</span>
-        <span class="label">質問・むずかしい</span>
-      </button>
-      <button type="button" class="reaction-btn" data-emoji="🔥">
-        <span class="emoji" aria-hidden="true">🔥</span>
-        <span class="label">熱い</span>
-      </button>
-      <button type="button" class="reaction-btn" data-emoji="👍">
-        <span class="emoji" aria-hidden="true">👍</span>
-        <span class="label">いいね</span>
-      </button>
-    </section>
+    <section id="reaction-grid" class="grid" aria-label="リアクションボタン"></section>
+
+    <form id="text-composer" class="text-composer" autocomplete="off">
+      <input
+        id="text-input"
+        class="text-input"
+        type="text"
+        maxlength="40"
+        placeholder="ひとことコメントを送る..."
+        aria-label="コメント入力"
+      />
+      <button id="text-send-btn" class="send-btn" type="submit" disabled>送信</button>
+    </form>
 
     <footer id="sent-counter">送信数: 0</footer>
   </main>
@@ -266,25 +343,98 @@
   <script>
     (() => {
       const COOLDOWN_MS = 200;
+      const TEXT_COOLDOWN_MS = 600;
+
       const statusEl = document.getElementById("status");
       const statusTextEl = document.getElementById("status-text");
+      const gridEl = document.getElementById("reaction-grid");
+      const composerEl = document.getElementById("text-composer");
+      const textInputEl = document.getElementById("text-input");
+      const textSendBtn = document.getElementById("text-send-btn");
       const sentCounterEl = document.getElementById("sent-counter");
-      const buttons = Array.from(document.querySelectorAll(".reaction-btn"));
 
       let ws = null;
+      let isConnected = false;
       let reconnectDelay = 1000;
       let reconnectTimer = null;
       let pingTimer = null;
       let lastSentAt = 0;
+      let lastTextSentAt = 0;
       let sentCount = 0;
+
+      let currentConfig = {
+        reactions: [
+          { id: "clap", label: "拍手", kind: "emoji", value: "👏" },
+          { id: "idea", label: "なるほど", kind: "emoji", value: "💡" },
+          { id: "question", label: "質問・むずかしい", kind: "emoji", value: "❓" },
+          { id: "fire", label: "熱い", kind: "emoji", value: "🔥" },
+          { id: "good", label: "いいね", kind: "emoji", value: "👍" }
+        ],
+        allow_text: true,
+        max_text_length: 40
+      };
 
       function setStatus(state, label) {
         statusEl.className = `status ${state}`;
         statusTextEl.textContent = label;
-        const connected = state === "connected";
-        buttons.forEach((btn) => {
-          btn.disabled = !connected;
+        isConnected = state === "connected";
+        updateInteractiveState();
+      }
+
+      function updateInteractiveState() {
+        gridEl.querySelectorAll(".reaction-btn").forEach((btn) => {
+          btn.disabled = !isConnected;
         });
+        textInputEl.disabled = !isConnected;
+        textSendBtn.disabled = !isConnected;
+      }
+
+      function renderConfig(config) {
+        if (!config || !Array.isArray(config.reactions)) return;
+        currentConfig = config;
+
+        gridEl.innerHTML = "";
+        config.reactions.forEach((item) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "reaction-btn";
+          btn.disabled = !isConnected;
+
+          if (item.kind === "image" && typeof item.value === "string" && item.value.startsWith("data:image/")) {
+            const img = document.createElement("img");
+            img.className = "reaction-img";
+            img.src = item.value;
+            img.alt = item.label || "スタンプ";
+            btn.appendChild(img);
+          } else if (item.kind === "text") {
+            const badge = document.createElement("span");
+            badge.className = "reaction-text-badge";
+            badge.textContent = item.value;
+            btn.appendChild(badge);
+          } else {
+            const emojiSpan = document.createElement("span");
+            emojiSpan.className = "emoji";
+            emojiSpan.setAttribute("aria-hidden", "true");
+            emojiSpan.textContent = item.value;
+            btn.appendChild(emojiSpan);
+          }
+
+          if (item.label && (item.kind !== "text" || item.label !== item.value)) {
+            const labelSpan = document.createElement("span");
+            labelSpan.className = "label";
+            labelSpan.textContent = item.label;
+            btn.appendChild(labelSpan);
+          }
+
+          btn.addEventListener("click", () => sendReaction(item, btn));
+          gridEl.appendChild(btn);
+        });
+
+        const allowText = config.allow_text !== false;
+        composerEl.classList.toggle("hidden", !allowText);
+        const maxLen = Number.isInteger(config.max_text_length) ? config.max_text_length : 40;
+        textInputEl.maxLength = maxLen;
+        textInputEl.placeholder = `ひとことコメントを送る（最大${maxLen}文字）`;
       }
 
       function wsUrl() {
@@ -314,6 +464,17 @@
           }, 25000);
         });
 
+        ws.addEventListener("message", (event) => {
+          try {
+            const msg = JSON.parse(event.data);
+            if (msg.type === "config" && msg.config) {
+              renderConfig(msg.config);
+            }
+          } catch (_err) {
+            // Ignore malformed messages
+          }
+        });
+
         ws.addEventListener("close", () => {
           clearInterval(pingTimer);
           setStatus("disconnected", "再接続中...");
@@ -333,37 +494,57 @@
         }, reconnectDelay);
       }
 
-      function spawnFeedback(emoji, rect) {
+      function spawnFeedback(item, rect) {
         const el = document.createElement("span");
         el.className = "float-feedback";
-        el.textContent = emoji;
+        if (item.kind === "image" && item.value.startsWith("data:image/")) {
+          const img = document.createElement("img");
+          img.src = item.value;
+          el.appendChild(img);
+        } else {
+          el.textContent = item.value;
+        }
         el.style.left = `${rect.left + rect.width / 2}px`;
         el.style.top = `${rect.top + rect.height / 3}px`;
         document.body.appendChild(el);
         el.addEventListener("animationend", () => el.remove(), { once: true });
       }
 
-      function sendReaction(btn) {
+      function incrementSent() {
+        sentCount += 1;
+        sentCounterEl.textContent = `送信数: ${sentCount}`;
+      }
+
+      function sendReaction(item, btn) {
         const now = Date.now();
         if (now - lastSentAt < COOLDOWN_MS) return;
         if (!ws || ws.readyState !== WebSocket.OPEN) return;
 
         lastSentAt = now;
-        const emoji = btn.dataset.emoji;
-        ws.send(JSON.stringify({ type: "reaction", emoji }));
-
-        sentCount += 1;
-        sentCounterEl.textContent = `送信数: ${sentCount}`;
+        ws.send(JSON.stringify({ type: "reaction", id: item.id }));
+        incrementSent();
 
         btn.classList.add("pop", "cooldown");
-        spawnFeedback(emoji, btn.getBoundingClientRect());
+        spawnFeedback(item, btn.getBoundingClientRect());
 
         setTimeout(() => btn.classList.remove("pop"), 140);
         setTimeout(() => btn.classList.remove("cooldown"), COOLDOWN_MS);
       }
 
-      buttons.forEach((btn) => {
-        btn.addEventListener("click", () => sendReaction(btn));
+      composerEl.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const now = Date.now();
+        if (now - lastTextSentAt < TEXT_COOLDOWN_MS) return;
+        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+
+        const text = textInputEl.value.trim();
+        if (!text) return;
+
+        lastTextSentAt = now;
+        ws.send(JSON.stringify({ type: "text", text }));
+        incrementSent();
+        textInputEl.value = "";
+        spawnFeedback({ kind: "text", value: "💬" }, textSendBtn.getBoundingClientRect());
       });
 
       document.addEventListener("visibilitychange", () => {
@@ -373,6 +554,7 @@
         }
       });
 
+      renderConfig(currentConfig);
       connect();
     })();
   </script>

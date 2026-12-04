@@ -8,31 +8,60 @@ defmodule Beampop.WsHandler do
 
   alias Beampop.RoomServer
 
-  @allowed_emojis MapSet.new(["👏", "💡", "❓", "🔥", "👍", "🎉", "😮", "❤️"])
-
   @impl true
   def init(opts) do
     role = Keyword.fetch!(opts, :role)
 
     case role do
       :host ->
-        %{student_count: count} = RoomServer.join_host(self())
-        init_msg = Jason.encode!(%{type: "stats", student_count: count})
-        {:push, {:text, init_msg}, %{role: :host}}
+        %{student_count: count, config: config} = RoomServer.join_host(self())
+
+        frames = [
+          {:text, Jason.encode!(%{type: "stats", student_count: count})},
+          {:text, Jason.encode!(%{type: "config", config: config})}
+        ]
+
+        {:push, frames, %{role: :host}}
 
       :student ->
-        :ok = RoomServer.join_student(self())
-        init_msg = Jason.encode!(%{type: "connected", role: "student"})
-        {:push, {:text, init_msg}, %{role: :student}}
+        %{config: config} = RoomServer.join_student(self())
+
+        frames = [
+          {:text, Jason.encode!(%{type: "connected", role: "student"})},
+          {:text, Jason.encode!(%{type: "config", config: config})}
+        ]
+
+        {:push, frames, %{role: :student}}
     end
   end
 
   @impl true
   def handle_in({text, [opcode: :text]}, %{role: :student} = state) do
     case Jason.decode(text) do
+      {:ok, %{"type" => "reaction", "id" => id}} when is_binary(id) ->
+        config = RoomServer.get_config()
+
+        case Enum.find(Map.get(config, "reactions", []), &(&1["id"] == id)) do
+          nil -> :ok
+          reaction -> RoomServer.broadcast_reaction(reaction)
+        end
+
+        {:ok, state}
+
       {:ok, %{"type" => "reaction", "emoji" => emoji}} when is_binary(emoji) ->
-        if valid_emoji?(emoji) do
-          RoomServer.broadcast_reaction(emoji)
+        trimmed = String.trim(emoji)
+
+        if byte_size(trimmed) > 0 and byte_size(trimmed) <= 32 do
+          RoomServer.broadcast_reaction(%{"kind" => "emoji", "value" => trimmed})
+        end
+
+        {:ok, state}
+
+      {:ok, %{"type" => "text", "text" => msg_text}} when is_binary(msg_text) ->
+        config = RoomServer.get_config()
+
+        if Map.get(config, "allow_text", true) do
+          RoomServer.broadcast_text(msg_text)
         end
 
         {:ok, state}
@@ -48,6 +77,24 @@ defmodule Beampop.WsHandler do
   @impl true
   def handle_in({text, [opcode: :text]}, %{role: :host} = state) do
     case Jason.decode(text) do
+      {:ok, %{"type" => "reaction"} = msg} ->
+        kind = Map.get(msg, "kind", "emoji")
+        value = Map.get(msg, "value") || Map.get(msg, "emoji")
+
+        if is_binary(value) and value != "" do
+          RoomServer.broadcast_reaction(%{
+            "kind" => kind,
+            "value" => value,
+            "label" => Map.get(msg, "label", "")
+          })
+        end
+
+        {:ok, state}
+
+      {:ok, %{"type" => "text", "text" => msg_text}} when is_binary(msg_text) ->
+        RoomServer.broadcast_text(msg_text)
+        {:ok, state}
+
       {:ok, %{"type" => "ping"}} ->
         {:push, {:text, Jason.encode!(%{type: "pong"})}, state}
 
@@ -74,10 +121,5 @@ defmodule Beampop.WsHandler do
   @impl true
   def terminate(_reason, _state) do
     :ok
-  end
-
-  defp valid_emoji?(emoji) do
-    trimmed = String.trim(emoji)
-    MapSet.member?(@allowed_emojis, trimmed) or (byte_size(trimmed) > 0 and byte_size(trimmed) <= 16)
   end
 end

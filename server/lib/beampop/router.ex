@@ -1,9 +1,11 @@
 defmodule Beampop.Router do
   @moduledoc """
-  Plug.Router serving the student controller HTML, LAN info API, and WebSocket upgrades.
+  Plug.Router serving the student controller HTML, LAN info & config API, and WebSocket upgrades.
   """
 
   use Plug.Router
+
+  @max_config_body_bytes 2_000_000
 
   plug :cors
   plug :match
@@ -37,6 +39,35 @@ defmodule Beampop.Router do
     })
   end
 
+  get "/api/config" do
+    send_json(conn, 200, Beampop.RoomServer.get_config())
+  end
+
+  post "/api/config" do
+    case read_full_body(conn, @max_config_body_bytes) do
+      {:ok, body, conn} ->
+        case Jason.decode(body) do
+          {:ok, payload} when is_map(payload) ->
+            case Beampop.RoomServer.update_config(payload) do
+              {:ok, updated} ->
+                send_json(conn, 200, updated)
+
+              {:error, reason} ->
+                send_json(conn, 400, %{error: reason})
+            end
+
+          _ ->
+            send_json(conn, 400, %{error: "invalid JSON payload"})
+        end
+
+      {:error, :too_large, conn} ->
+        send_json(conn, 413, %{error: "config payload too large"})
+
+      {:error, _reason, conn} ->
+        send_json(conn, 400, %{error: "failed to read request body"})
+    end
+  end
+
   get "/ws/host" do
     conn
     |> WebSockAdapter.upgrade(Beampop.WsHandler, [role: :host], timeout: 60_000)
@@ -57,6 +88,21 @@ defmodule Beampop.Router do
     send_resp(conn, 404, "Not Found")
   end
 
+  defp read_full_body(conn, limit, acc \\ "") do
+    case Plug.Conn.read_body(conn, length: limit) do
+      {:ok, chunk, conn} ->
+        body = acc <> chunk
+        if byte_size(body) > limit, do: {:error, :too_large, conn}, else: {:ok, body, conn}
+
+      {:more, chunk, conn} ->
+        body = acc <> chunk
+        if byte_size(body) > limit, do: {:error, :too_large, conn}, else: read_full_body(conn, limit, body)
+
+      {:error, reason} ->
+        {:error, reason, conn}
+    end
+  end
+
   defp send_json(conn, status, data) do
     conn
     |> put_resp_content_type("application/json; charset=utf-8")
@@ -67,7 +113,7 @@ defmodule Beampop.Router do
   defp cors(conn, _opts) do
     conn
     |> put_resp_header("access-control-allow-origin", "*")
-    |> put_resp_header("access-control-allow-methods", "GET, OPTIONS")
+    |> put_resp_header("access-control-allow-methods", "GET, POST, OPTIONS")
     |> put_resp_header("access-control-allow-headers", "content-type")
   end
 end

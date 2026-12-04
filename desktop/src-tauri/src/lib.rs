@@ -32,12 +32,10 @@ impl ServerState {
     fn stop(&self) {
         if let Ok(mut guard) = self.0.lock() {
             if let Some(mut server) = guard.take() {
-                // Gracefully stop Elixir release node if launched from a release binary
                 if let Some(ref bin) = server.release_bin {
                     let _ = run_release_stop(bin);
                 }
 
-                // Ensure the process tree is terminated on Windows
                 #[cfg(target_os = "windows")]
                 {
                     let pid = server.child.id();
@@ -55,6 +53,19 @@ impl ServerState {
             }
         }
     }
+}
+
+#[tauri::command]
+fn set_click_through(window: tauri::WebviewWindow, ignore: bool) -> Result<(), String> {
+    window
+        .set_ignore_cursor_events(ignore)
+        .map_err(|err| err.to_string())?;
+
+    if !ignore {
+        let _ = window.set_focus();
+    }
+
+    Ok(())
 }
 
 fn run_release_stop(bin: &Path) -> std::io::Result<()> {
@@ -87,7 +98,6 @@ fn configure_overlay_window(app: &AppHandle) -> Result<(), Box<dyn std::error::E
         .get_webview_window("main")
         .ok_or("main webview window not found")?;
 
-    // Expand across the primary monitor
     if let Ok(Some(monitor)) = window.primary_monitor() {
         let pos = *monitor.position();
         let size = *monitor.size();
@@ -95,27 +105,44 @@ fn configure_overlay_window(app: &AppHandle) -> Result<(), Box<dyn std::error::E
         let _ = window.set_size(tauri::Size::Physical(size));
     }
 
-    // Always on top & click-through so slides/browser behind stay interactive
     let _ = window.set_always_on_top(true);
     window.set_ignore_cursor_events(true)?;
 
     Ok(())
 }
 
-fn register_hud_shortcuts(app: &AppHandle) {
-    let shortcuts = [
+fn register_global_shortcuts(app: &AppHandle) {
+    // Toggle HUD visibility: Cmd/Ctrl + Shift + H
+    let hud_shortcuts = [
         #[cfg(target_os = "macos")]
         Shortcut::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::KeyH),
         Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyH),
     ];
 
-    for shortcut in shortcuts {
+    for shortcut in hud_shortcuts {
         if let Err(err) = app.global_shortcut().on_shortcut(shortcut, |app, _sc, event| {
             if event.state() == ShortcutState::Pressed {
                 let _ = app.emit("toggle-hud", ());
             }
         }) {
-            eprintln!("[BeamPop] Failed to register global shortcut {shortcut}: {err}");
+            eprintln!("[BeamPop] Failed to register HUD shortcut {shortcut}: {err}");
+        }
+    }
+
+    // Toggle Settings panel: Cmd/Ctrl + Shift + S
+    let settings_shortcuts = [
+        #[cfg(target_os = "macos")]
+        Shortcut::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::KeyS),
+        Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyS),
+    ];
+
+    for shortcut in settings_shortcuts {
+        if let Err(err) = app.global_shortcut().on_shortcut(shortcut, |app, _sc, event| {
+            if event.state() == ShortcutState::Pressed {
+                let _ = app.emit("toggle-settings", ());
+            }
+        }) {
+            eprintln!("[BeamPop] Failed to register settings shortcut {shortcut}: {err}");
         }
     }
 }
@@ -146,7 +173,6 @@ fn find_bundled_release_bin(app: &AppHandle) -> Option<PathBuf> {
         }
     }
 
-    // Also check local `mix release` output during development/testing
     if let Some(server_dir) = find_dev_server_dir() {
         let local_rel = server_dir
             .join("_build")
@@ -237,7 +263,6 @@ fn spawn_dev_mix(server_dir: &Path) -> std::io::Result<Child> {
 }
 
 fn start_elixir_server(app: &AppHandle) -> Option<ManagedServer> {
-    // 1. Prefer bundled standalone Elixir release (works without Elixir installed)
     if let Some(bin) = find_bundled_release_bin(app) {
         match spawn_release(&bin) {
             Ok(child) => {
@@ -256,7 +281,6 @@ fn start_elixir_server(app: &AppHandle) -> Option<ManagedServer> {
         }
     }
 
-    // 2. Fallback: run `mix run --no-halt` directly in ../server for local development
     let server_dir = find_dev_server_dir()?;
     match spawn_dev_mix(&server_dir) {
         Ok(child) => {
@@ -281,10 +305,11 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(ServerState::new())
+        .invoke_handler(tauri::generate_handler![set_click_through])
         .setup(|app| {
             let handle = app.handle();
             configure_overlay_window(handle)?;
-            register_hud_shortcuts(handle);
+            register_global_shortcuts(handle);
 
             if let Some(server) = start_elixir_server(handle) {
                 app.state::<ServerState>().set(server);

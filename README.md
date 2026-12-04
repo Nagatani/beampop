@@ -169,6 +169,7 @@ npm run dev
 | 操作 | ショートカット | 説明 |
 | --- | --- | --- |
 | QRコードパネル表示切替 | `Cmd + Shift + H`（macOS） / `Ctrl + Shift + H`（Windows） | クリックスルー状態のまま、右上のQRコード＆接続人数パネルを表示/非表示にします |
+| 設定画面を開く／閉じる | `Cmd + Shift + S`（macOS） / `Ctrl + Shift + S`（Windows） | 設定モーダルを開きます（開いている間はクリックスルーが自動解除され、絵文字・カスタム画像・テキストスタンプ・自由テキスト送信を編集できます。`Esc` でも閉じます） |
 | アプリ終了 | `Cmd + Q`（macOS） / `Alt + F4`（Windows） | オーバーレイと Elixir サーバーを両方終了します |
 
 ---
@@ -179,9 +180,10 @@ npm run dev
 | --- | --- | --- |
 | `GET` | `/` | 学生用コントローラー HTML (`student.html`) を配信 |
 | `GET` | `/api/info` | `ip`, `port`, `url`, `ws_host_url`, `student_count`, `host_count` を JSON 返却 |
+| `GET` / `POST` | `/api/config` | リアクション一覧（絵文字・画像・テキスト）および自由テキスト許可設定の取得・更新（更新時は全クライアントへ即時ブロードキャスト） |
 | `GET` | `/api/health` | ヘルスチェック (`{"status":"ok"}`) |
-| `WS` | `/ws/student` | 学生からのリアクション送信 (`{"type":"reaction","emoji":"👏"}`) |
-| `WS` | `/ws/host` | 講師オーバーレイへのリアクション・参加人数 (`{"type":"stats","student_count":N}`) 配信 |
+| `WS` | `/ws/student` | 学生からのリアクション送信 (`{"type":"reaction","id":"..."}`) および自由テキスト送信 (`{"type":"text","text":"..."}`) |
+| `WS` | `/ws/host` | 講師オーバーレイへのリアクション・テキスト・参加人数 (`{"type":"stats","student_count":N}`) 配信 |
 
 ---
 

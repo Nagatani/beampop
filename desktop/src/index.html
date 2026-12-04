@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <!-- Reaction floating layer -->
+  <!-- Reaction & comment floating layer -->
   <div id="reaction-stage" aria-hidden="true"></div>
 
   <!-- Compact HUD (QR code & live stats) -->
@@ -28,9 +28,63 @@
 
     <div class="hud-meta">
       <div id="lan-url" class="hud-url">接続先を取得中...</div>
-      <div class="hud-hint">⌘⇧H / Ctrl+Shift+H で非表示</div>
+      <div class="hud-hint">⌘⇧H: HUD切替 / ⌘⇧S: 設定</div>
     </div>
   </aside>
+
+  <!-- Settings Modal (toggled via Cmd/Ctrl + Shift + S) -->
+  <div id="settings-backdrop" class="settings-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="settings-panel">
+      <div class="settings-header">
+        <div>
+          <h2 id="settings-title">BeamPop 設定</h2>
+          <p class="settings-subtitle">リアクションの絵文字・画像・テキストを自由にカスタマイズできます</p>
+        </div>
+        <button type="button" id="settings-close-btn" class="icon-btn" aria-label="設定を閉じる">✕</button>
+      </div>
+
+      <div class="settings-body">
+        <section class="settings-section">
+          <div class="section-head">
+            <h3>リアクション一覧（最大12個）</h3>
+            <button type="button" id="add-reaction-btn" class="btn btn-secondary">＋ 追加</button>
+          </div>
+          <div id="reaction-list" class="reaction-list"></div>
+          <div class="emoji-presets">
+            <span class="preset-label">絵文字候補（クリックで選択中の絵文字欄に挿入）:</span>
+            <div id="preset-chips" class="preset-chips"></div>
+          </div>
+        </section>
+
+        <section class="settings-section">
+          <h3>学生からの自由テキスト送信</h3>
+          <div class="text-settings-row">
+            <label class="toggle-label">
+              <input type="checkbox" id="allow-text-checkbox" checked />
+              <span>学生のスマホからコメント送信を許可する</span>
+            </label>
+            <label class="number-label">
+              <span>最大文字数</span>
+              <input type="number" id="max-text-length" min="5" max="100" value="40" />
+            </label>
+          </div>
+
+          <div class="test-text-row">
+            <input type="text" id="test-text-input" placeholder="テスト用テキストを入力して表示を確認..." maxlength="100" />
+            <button type="button" id="test-text-btn" class="btn btn-secondary">テスト送信</button>
+          </div>
+        </section>
+      </div>
+
+      <div class="settings-footer">
+        <button type="button" id="reset-defaults-btn" class="btn btn-ghost">デフォルトに戻す</button>
+        <div class="footer-right">
+          <span id="settings-toast" class="settings-toast" role="status" aria-live="polite"></span>
+          <button type="button" id="save-settings-btn" class="btn btn-primary">保存して反映</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <script src="qrcode.js"></script>
   <script src="main.js"></script>
