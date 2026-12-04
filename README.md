@@ -1,2 +1,194 @@
-# beampop
+# BeamPop
 
+講義中のPC画面（スライドやブラウザ等）の最前面に、学生のスマートフォンから送られたリアクション絵文字をリアルタイムに透過オーバーレイ表示するデスクトップアプリです。
+
+クラウドサーバーは一切使わず、**講師用PC1台の中で「Elixir製の軽量Web/WebSocketサーバー（Bandit + Plug + WebSockAdapter + GenServer）」と「Tauri v2製の透過デスクトップアプリ」が連携し、同じLAN（Wi-Fi）内の学生スマホからブラウザで直接アクセスできるオールインワン構成**になっています。
+
+本番ビルド（`.app` / `.dmg` / `.exe`）には `mix release` で生成した Erlang/OTP ランタイム同梱のサーバーがバンドルされるため、**配布先のPCに Elixir や Erlang がインストールされていなくても単体で動作**します。
+
+---
+
+## アーキテクチャ
+
+```text
+[学生のスマホ (ブラウザ)]
+   │  HTTP GET /           (スマホ最適化リアクションUI)
+   │  WS   /ws/student     ({"type": "reaction", "emoji": "👏"})
+   ▼
+[Elixir サーバー (0.0.0.0:4000)]  ← Tauri が起動・終了を自動管理
+   │  Bandit + Plug + WebSockAdapter + GenServer (インメモリ接続管理)
+   │  GET  /api/info       (LAN内IPv4アドレス・接続URL・接続人数)
+   │  WS   /ws/host        (リアクション & 参加人数を配信)
+   ▼
+[Tauri v2 透過オーバーレイ (BeamPop)]
+   ・背景完全透過 / 枠なし / 常に最前面 / クリックスルー
+   ・画面隅にQRコード＆接続人数HUD（Cmd/Ctrl + Shift + H で表示切替）
+```
+
+---
+
+## ディレクトリ構成
+
+```text
+beampop/
+├── README.md
+├── .github/workflows/
+│   └── release.yml               # macOS (.dmg) / Windows (.exe) 自動ビルド CI
+├── scripts/
+│   ├── build-macos.sh            # macOS 向け .app / .dmg ワンコマンドビルド
+│   └── build-windows.ps1         # Windows 向け .exe / NSIS / MSI ワンコマンドビルド
+├── server/                       # Elixir アプリケーション (Phoenix 不使用)
+│   ├── lib/
+│   │   ├── beampop.ex
+│   │   └── beampop/
+│   │       ├── application.ex    # Supervisor & Bandit 起動 (0.0.0.0:4000)
+│   │       ├── ip_resolver.ex    # LAN内IPv4アドレス自動取得
+│   │       ├── room_server.ex    # GenServer による接続管理・ブロードキャスト
+│   │       ├── ws_handler.ex     # WebSocket ハンドラ (/ws/host, /ws/student)
+│   │       └── router.ex         # Plug.Router (HTML配信・API・WSアップグレード)
+│   ├── priv/static/
+│   │   └── student.html          # 学生用スマホコントローラー画面
+│   ├── test/
+│   └── mix.exs
+└── desktop/                      # Tauri v2 デスクトップアプリ (BeamPop)
+    ├── package.json
+    ├── src/
+    │   ├── index.html            # 講師用透過オーバーレイ画面
+    │   ├── styles.css            # 透過・絵文字アニメーション・HUDスタイル
+    │   ├── qrcode.js             # オフライン対応・依存ゼロのQRコード生成 (SVG)
+    │   └── main.js               # WebSocket受信・QR描画・ショートカット制御
+    └── src-tauri/
+        ├── Cargo.toml
+        ├── tauri.conf.json       # productName: "BeamPop" / 透過・枠なし・最前面・バンドル設定
+        ├── capabilities/
+        │   └── default.json      # Tauri v2 権限設定
+        ├── icons/                # macOS / Windows 向けアイコン (.png / .ico)
+        ├── resources/server/     # 本番ビルド時に Elixir mix release が配置される領域
+        └── src/
+            ├── main.rs
+            └── lib.rs            # クリックスルー・グローバルショートカット・サーバー管理
+```
+
+---
+
+## 開発起動方法
+
+### 1. Elixir サーバー単体での起動
+
+```bash
+cd server
+mix deps.get
+mix test
+mix run --no-halt
+```
+
+- ブラウザで `http://localhost:4000` を開くと学生用リアクション画面が表示されます。
+- `http://localhost:4000/api/info` で LAN IP・アクセス URL・接続人数 JSON を確認できます。
+- ポート変更: `BEAMPOP_PORT=4001 mix run --no-halt`（デフォルト `4000`）。
+
+### 2. Tauri デスクトップアプリの開発起動
+
+```bash
+cd desktop
+npm install
+npm run dev
+```
+
+---
+
+## 本番ビルド手順（macOS `.app` / `.dmg` ・ Windows `.exe`）
+
+> **重要:** Elixir の `mix release` はターゲット OS の Erlang ランタイム（ERTS）を同梱するため、**macOS 用は macOS 上で、Windows 用は Windows 上（または下記の GitHub Actions）でビルドする**必要があります。
+
+### macOS 向けビルド（`.app` / `.dmg`）
+
+#### 前提環境（macOS）
+- Xcode Command Line Tools (`xcode-select --install`)
+- Elixir 1.16+ / Erlang OTP
+- Rust / Cargo
+- Node.js 18+ / npm
+
+#### ビルド実行（ワンコマンド）
+
+```bash
+./scripts/build-macos.sh
+```
+
+スクリプト内部で以下を自動実行します：
+1. `server/` で `MIX_ENV=prod mix release --overwrite` を実行
+2. 生成されたスタンドアロンサーバーを `desktop/src-tauri/resources/server/` へコピー
+3. `desktop/` で `npm run build`（`tauri build`）を実行
+
+#### 出力先
+- アプリ本体: `desktop/src-tauri/target/release/bundle/macos/BeamPop.app`
+- 配布用ディスクイメージ: `desktop/src-tauri/target/release/bundle/dmg/BeamPop_0.1.0_aarch64.dmg`（Intel Mac の場合は `x64`）
+
+> **補足（未署名アプリの初回起動）:** Apple Developer 証明書で署名していない `.app` を他の Mac へコピーした場合、初回起動時に Gatekeeper の警告が出ます。右クリック →「開く」または `xattr -cr /Applications/BeamPop.app` で起動できます。
+
+---
+
+### Windows 向けビルド（`.exe` / インストーラー）
+
+#### 前提環境（Windows 10 / 11）
+- [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)（「C++ によるデスクトップ開発」ワークロード）
+- [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)（Windows 11 には標準搭載）
+- Elixir 1.16+ / Erlang OTP（[公式インストーラー](https://elixir-lang.org/install.html#windows)）
+- Rust / Cargo（[rustup](https://rustup.rs/)）
+- Node.js 18+ / npm
+
+#### ビルド実行（PowerShell）
+
+```powershell
+.\scripts\build-windows.ps1
+```
+
+スクリプト内部で以下を自動実行します：
+1. `server/` で `MIX_ENV=prod mix release --overwrite` を実行（`beampop.bat` と Windows 用 ERTS を生成）
+2. `desktop\src-tauri\resources\server\` へコピー
+3. `desktop/` で `npm run build`（`tauri build`）を実行
+
+#### 出力先
+- NSIS インストーラー（`.exe`、配布に最も推奨）: `desktop\src-tauri\target\release\bundle\nsis\BeamPop_0.1.0_x64-setup.exe`
+- MSI インストーラー（`.msi`）: `desktop\src-tauri\target\release\bundle\msi\BeamPop_0.1.0_x64_en-US.msi`
+- 実行バイナリ単体: `desktop\src-tauri\target\release\beampop.exe`（単体配布する場合は同一フォルダに `resources\server\` を同梱してください。通常は **NSIS `.exe` インストーラー** の利用を推奨します）
+
+---
+
+### macOS から Windows 用 `.exe` をビルドしたい場合（GitHub Actions）
+
+手元に Windows マシンがない場合は、同梱の [`.github/workflows/release.yml`](.github/workflows/release.yml) を使って GitHub Actions 上で macOS（`.dmg`）と Windows（`.exe` / `.msi`）を同時にビルドできます。
+
+1. このリポジトリを GitHub へ push します。
+2. GitHub の **Actions** タブ → **Build BeamPop Installers** → **Run workflow** をクリック（または `git tag v0.1.0 && git push origin v0.1.0` を実行）。
+3. 完了後、Artifacts から `beampop-macos-arm64` と `beampop-windows-x64` をダウンロードできます。
+
+---
+
+## ショートカット・操作方法
+
+| 操作 | ショートカット | 説明 |
+| --- | --- | --- |
+| QRコードパネル表示切替 | `Cmd + Shift + H`（macOS） / `Ctrl + Shift + H`（Windows） | クリックスルー状態のまま、右上のQRコード＆接続人数パネルを表示/非表示にします |
+| アプリ終了 | `Cmd + Q`（macOS） / `Alt + F4`（Windows） | オーバーレイと Elixir サーバーを両方終了します |
+
+---
+
+## エンドポイント仕様
+
+| Method / Protocol | Path | 説明 |
+| --- | --- | --- |
+| `GET` | `/` | 学生用コントローラー HTML (`student.html`) を配信 |
+| `GET` | `/api/info` | `ip`, `port`, `url`, `ws_host_url`, `student_count`, `host_count` を JSON 返却 |
+| `GET` | `/api/health` | ヘルスチェック (`{"status":"ok"}`) |
+| `WS` | `/ws/student` | 学生からのリアクション送信 (`{"type":"reaction","emoji":"👏"}`) |
+| `WS` | `/ws/host` | 講師オーバーレイへのリアクション・参加人数 (`{"type":"stats","student_count":N}`) 配信 |
+
+---
+
+## トラブルシューティング
+
+- **スマホから接続できない場合:**
+  - 講師 PC と学生スマホが同じ Wi-Fi（LAN）に接続されているか確認してください（大学 Wi-Fi 等で AP アイソレーションが有効な場合は、テザリングやモバイルルーター経由で利用してください）。
+  - macOS / Windows のファイアウォールでポート `4000`（または `BeamPop`）のプライベートネットワーク通信を許可してください。
+- **グローバルショートカット (`Cmd + Shift + H`) が効かない場合（macOS）:**
+  - 「システム設定」→「プライバシーとセキュリティ」→「アクセシビリティ」で BeamPop を許可してください。

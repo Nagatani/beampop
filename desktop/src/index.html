@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BeamPop</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Reaction floating layer -->
+  <div id="reaction-stage" aria-hidden="true"></div>
+
+  <!-- Compact HUD (QR code & live stats) -->
+  <aside id="hud" class="hud" aria-label="BeamPop 接続情報">
+    <div class="hud-header">
+      <div class="hud-brand">
+        <span class="hud-dot" id="ws-dot"></span>
+        <span class="hud-title">BeamPop</span>
+      </div>
+      <span class="hud-count" id="student-count">0人</span>
+    </div>
+
+    <div class="hud-qr-wrap">
+      <div id="qr-container" class="hud-qr" aria-label="参加用QRコード">
+        <span class="hud-loading">起動中...</span>
+      </div>
+    </div>
+
+    <div class="hud-meta">
+      <div id="lan-url" class="hud-url">接続先を取得中...</div>
+      <div class="hud-hint">⌘⇧H / Ctrl+Shift+H で非表示</div>
+    </div>
+  </aside>
+
+  <script src="qrcode.js"></script>
+  <script src="main.js"></script>
+</body>
+</html>

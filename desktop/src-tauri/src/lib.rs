@@ -1,0 +1,304 @@
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
+
+use tauri::{AppHandle, Emitter, Manager, RunEvent};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+struct ManagedServer {
+    child: Child,
+    release_bin: Option<PathBuf>,
+}
+
+struct ServerState(Mutex<Option<ManagedServer>>);
+
+impl ServerState {
+    fn new() -> Self {
+        Self(Mutex::new(None))
+    }
+
+    fn set(&self, server: ManagedServer) {
+        if let Ok(mut guard) = self.0.lock() {
+            *guard = Some(server);
+        }
+    }
+
+    fn stop(&self) {
+        if let Ok(mut guard) = self.0.lock() {
+            if let Some(mut server) = guard.take() {
+                // Gracefully stop Elixir release node if launched from a release binary
+                if let Some(ref bin) = server.release_bin {
+                    let _ = run_release_stop(bin);
+                }
+
+                // Ensure the process tree is terminated on Windows
+                #[cfg(target_os = "windows")]
+                {
+                    let pid = server.child.id();
+                    let _ = Command::new("taskkill")
+                        .args(["/F", "/T", "/PID", &pid.to_string()])
+                        .creation_flags(CREATE_NO_WINDOW)
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
+                }
+
+                let _ = server.child.kill();
+                let _ = server.child.wait();
+            }
+        }
+    }
+}
+
+fn run_release_stop(bin: &Path) -> std::io::Result<()> {
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("cmd")
+            .args(["/C", &bin.to_string_lossy(), "stop"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()?;
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        Command::new(bin)
+            .arg("stop")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()?;
+    }
+
+    Ok(())
+}
+
+fn configure_overlay_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    let window = app
+        .get_webview_window("main")
+        .ok_or("main webview window not found")?;
+
+    // Expand across the primary monitor
+    if let Ok(Some(monitor)) = window.primary_monitor() {
+        let pos = *monitor.position();
+        let size = *monitor.size();
+        let _ = window.set_position(tauri::Position::Physical(pos));
+        let _ = window.set_size(tauri::Size::Physical(size));
+    }
+
+    // Always on top & click-through so slides/browser behind stay interactive
+    let _ = window.set_always_on_top(true);
+    window.set_ignore_cursor_events(true)?;
+
+    Ok(())
+}
+
+fn register_hud_shortcuts(app: &AppHandle) {
+    let shortcuts = [
+        #[cfg(target_os = "macos")]
+        Shortcut::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::KeyH),
+        Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyH),
+    ];
+
+    for shortcut in shortcuts {
+        if let Err(err) = app.global_shortcut().on_shortcut(shortcut, |app, _sc, event| {
+            if event.state() == ShortcutState::Pressed {
+                let _ = app.emit("toggle-hud", ());
+            }
+        }) {
+            eprintln!("[BeamPop] Failed to register global shortcut {shortcut}: {err}");
+        }
+    }
+}
+
+fn release_bin_name() -> &'static str {
+    #[cfg(target_os = "windows")]
+    {
+        "beampop.bat"
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        "beampop"
+    }
+}
+
+fn find_bundled_release_bin(app: &AppHandle) -> Option<PathBuf> {
+    let bin_name = release_bin_name();
+
+    if let Ok(res_dir) = app.path().resource_dir() {
+        let candidates = [
+            res_dir.join("resources").join("server").join("bin").join(bin_name),
+            res_dir.join("server").join("bin").join(bin_name),
+        ];
+        for path in candidates {
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+    }
+
+    // Also check local `mix release` output during development/testing
+    if let Some(server_dir) = find_dev_server_dir() {
+        let local_rel = server_dir
+            .join("_build")
+            .join("prod")
+            .join("rel")
+            .join("beampop")
+            .join("bin")
+            .join(bin_name);
+        if local_rel.is_file() {
+            return Some(local_rel);
+        }
+    }
+
+    None
+}
+
+fn find_dev_server_dir() -> Option<PathBuf> {
+    let candidates = [
+        PathBuf::from("../server"),
+        PathBuf::from("../../server"),
+        PathBuf::from("server"),
+    ];
+
+    for path in candidates {
+        if path.join("mix.exs").exists() {
+            return Some(path);
+        }
+    }
+
+    if let Ok(exe) = std::env::current_exe() {
+        for ancestor in exe.ancestors().take(7) {
+            let candidate = ancestor.join("server");
+            if candidate.join("mix.exs").exists() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    None
+}
+
+fn spawn_release(bin: &Path) -> std::io::Result<Child> {
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("cmd")
+            .args(["/C", &bin.to_string_lossy(), "start"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        Command::new(bin)
+            .arg("start")
+            .stdin(Stdio::null())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .spawn()
+    }
+}
+
+fn spawn_dev_mix(server_dir: &Path) -> std::io::Result<Child> {
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("cmd")
+            .args(["/C", "mix", "run", "--no-halt"])
+            .current_dir(server_dir)
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .spawn()
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        Command::new("mix")
+            .args(["run", "--no-halt"])
+            .current_dir(server_dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .spawn()
+    }
+}
+
+fn start_elixir_server(app: &AppHandle) -> Option<ManagedServer> {
+    // 1. Prefer bundled standalone Elixir release (works without Elixir installed)
+    if let Some(bin) = find_bundled_release_bin(app) {
+        match spawn_release(&bin) {
+            Ok(child) => {
+                eprintln!("[BeamPop] Started bundled Elixir release: {}", bin.display());
+                return Some(ManagedServer {
+                    child,
+                    release_bin: Some(bin),
+                });
+            }
+            Err(err) => {
+                eprintln!(
+                    "[BeamPop] Failed to start release binary ({}): {err}",
+                    bin.display()
+                );
+            }
+        }
+    }
+
+    // 2. Fallback: run `mix run --no-halt` directly in ../server for local development
+    let server_dir = find_dev_server_dir()?;
+    match spawn_dev_mix(&server_dir) {
+        Ok(child) => {
+            eprintln!(
+                "[BeamPop] Started Elixir server via `mix run --no-halt` in {}",
+                server_dir.display()
+            );
+            Some(ManagedServer {
+                child,
+                release_bin: None,
+            })
+        }
+        Err(err) => {
+            eprintln!("[BeamPop] Failed to start Elixir server: {err}");
+            None
+        }
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .manage(ServerState::new())
+        .setup(|app| {
+            let handle = app.handle();
+            configure_overlay_window(handle)?;
+            register_hud_shortcuts(handle);
+
+            if let Some(server) = start_elixir_server(handle) {
+                app.state::<ServerState>().set(server);
+            }
+
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building BeamPop application");
+
+    app.run(|app_handle, event| match event {
+        RunEvent::ExitRequested { .. } | RunEvent::Exit => {
+            app_handle.state::<ServerState>().stop();
+        }
+        _ => {}
+    });
+}
