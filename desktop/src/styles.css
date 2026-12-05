@@ -42,11 +42,11 @@ body {
 .reaction-item.style-fall-pile {
   top: 0;
   bottom: auto;
-  animation: beamFallLand var(--fall-duration, 0.85s) cubic-bezier(0.22, 0.78, 0.36, 1) forwards;
+  animation: beamFallLand var(--fall-duration, 3.2s) cubic-bezier(0.25, 0.1, 0.3, 1) forwards;
 }
 
 .reaction-item.style-fall-pile.is-fading {
-  animation: beamPileFadeOut 0.6s ease-in forwards;
+  animation: beamPileFadeOut 0.9s ease-out forwards;
 }
 
 .reaction-item.style-corners,
@@ -147,33 +147,41 @@ body {
 @keyframes beamFallLand {
   0% {
     opacity: 0;
-    transform: translate3d(0, -80px, 0) scale(0.84) rotate(0deg);
+    transform: translate3d(0, -64px, 0) scale(0.76) rotate(0deg);
   }
-  16% {
-    opacity: 1;
+  10% {
+    opacity: 0.95;
   }
-  74% {
+  24% {
     opacity: 1;
-    transform: translate3d(0, var(--pile-y, 85vh), 0) scale(1.08, 0.9) rotate(var(--rot, 0deg));
+    transform: translate3d(calc(var(--sway-x, 28px) * 0.85), calc(var(--pile-y, 85vh) * 0.24), 0) scale(0.96) rotate(var(--sway-rot, 10deg));
   }
-  88% {
+  48% {
     opacity: 1;
-    transform: translate3d(0, calc(var(--pile-y, 85vh) - 18px), 0) scale(0.96, 1.04) rotate(var(--rot, 0deg));
+    transform: translate3d(calc(var(--sway-x, 28px) * -0.75), calc(var(--pile-y, 85vh) * 0.5), 0) scale(1) rotate(calc(var(--sway-rot, 10deg) * -0.85));
+  }
+  72% {
+    opacity: 1;
+    transform: translate3d(calc(var(--sway-x, 28px) * 0.55), calc(var(--pile-y, 85vh) * 0.76), 0) scale(1) rotate(calc(var(--sway-rot, 10deg) * 0.55));
+  }
+  92% {
+    opacity: 1;
+    transform: translate3d(calc(var(--pile-x, 8px) * 0.9), calc(var(--pile-y, 85vh) * 0.97), 0) scale(1.01, 0.98) rotate(var(--rot, 0deg));
   }
   100% {
     opacity: 1;
-    transform: translate3d(0, var(--pile-y, 85vh), 0) scale(1) rotate(var(--rot, 0deg));
+    transform: translate3d(var(--pile-x, 8px), var(--pile-y, 85vh), 0) scale(1) rotate(var(--rot, 0deg));
   }
 }
 
 @keyframes beamPileFadeOut {
   0% {
     opacity: 1;
-    transform: translate3d(0, var(--pile-y, 85vh), 0) scale(1) rotate(var(--rot, 0deg));
+    transform: translate3d(var(--pile-x, 8px), var(--pile-y, 85vh), 0) scale(1) rotate(var(--rot, 0deg));
   }
   100% {
     opacity: 0;
-    transform: translate3d(0, calc(var(--pile-y, 85vh) + 22px), 0) scale(0.8) rotate(var(--rot, 0deg));
+    transform: translate3d(var(--pile-x, 8px), calc(var(--pile-y, 85vh) + 10px), 0) scale(0.86) rotate(var(--rot, 0deg));
   }
 }
 

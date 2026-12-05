@@ -551,16 +551,25 @@
     if (style === "fall-pile") {
       el.classList.add("style-fall-pile");
       const x = minX + Math.random() * Math.max(1, maxX - minX);
-      const fallDuration = 0.7 + Math.random() * 0.32;
-      const landingBottom = 16 + Math.random() * 56;
+      const fallDuration = (2.6 + Math.random() * 1.6) * speedMult;
+      const landingBottom = 14 + Math.random() * 54;
       const estHeight = isWide ? 48 : 68;
       const pileY = Math.max(40, Math.round(window.innerHeight - landingBottom - estHeight));
-      const maxRot = isWide ? 3 : 14;
+      const swayDir = Math.random() < 0.5 ? -1 : 1;
+      const swayAmp = isWide ? 18 : 34;
+      const swayX = Math.round(swayDir * (swayAmp * (0.55 + Math.random() * 0.7)));
+      const pileX = Math.round(swayX * (0.15 + Math.random() * 0.35));
+      const maxSwayRot = isWide ? 3 : 14;
+      const swayRot = (swayDir * (maxSwayRot * (0.5 + Math.random() * 0.5))).toFixed(1);
+      const maxRot = isWide ? 2.5 : 10;
       const rot = (-maxRot + Math.random() * (maxRot * 2)).toFixed(1);
 
       el.style.left = `${x.toFixed(2)}vw`;
       el.style.setProperty("--fall-duration", `${fallDuration.toFixed(2)}s`);
+      el.style.setProperty("--sway-x", `${swayX}px`);
+      el.style.setProperty("--pile-x", `${pileX}px`);
       el.style.setProperty("--pile-y", `${pileY}px`);
+      el.style.setProperty("--sway-rot", `${swayRot}deg`);
       el.style.setProperty("--rot", `${rot}deg`);
 
       const stayMs = Math.round((displaySettings.pileStaySec || 6) * 1000);
@@ -576,7 +585,7 @@
         }
       });
 
-      setTimeout(cleanup, fadeStartMs + 800);
+      setTimeout(cleanup, fadeStartMs + 1100);
       stageEl.appendChild(el);
       return;
     }
