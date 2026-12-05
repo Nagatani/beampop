@@ -35,9 +35,8 @@ body {
 }
 
 .reaction-item.style-float {
-  animation:
-    beamFloat var(--duration, 3.2s) cubic-bezier(0.22, 0.61, 0.36, 1) forwards,
-    beamSway var(--sway-duration, 1.4s) ease-in-out infinite alternate;
+  bottom: -24px;
+  animation: beamFloat var(--duration, 3.1s) cubic-bezier(0.18, 0.72, 0.32, 1) forwards;
 }
 
 .reaction-item.style-fall-pile {
@@ -117,30 +116,31 @@ body {
 @keyframes beamFloat {
   0% {
     opacity: 0;
-    transform: translate3d(0, 0, 0) scale(0.65);
+    transform: translate3d(0, 24px, 0) scale(0.25, 0.25) rotate(var(--pop-tilt, -10deg));
   }
-  12% {
+  9% {
     opacity: 1;
-    transform: translate3d(0, calc(var(--float-height, 96vh) * -0.16), 0) scale(1.08);
+    transform: translate3d(calc(var(--drift-x, 22px) * 0.22), calc(var(--float-height, 95vh) * -0.17), 0) scale(1.24, 0.86) rotate(calc(var(--pop-tilt, -10deg) * -0.55));
+  }
+  17% {
+    opacity: 1;
+    transform: translate3d(calc(var(--drift-x, 22px) * 0.45), calc(var(--float-height, 95vh) * -0.28), 0) scale(0.93, 1.1) rotate(calc(var(--pop-tilt, -10deg) * 0.3));
   }
   26% {
-    transform: translate3d(0, calc(var(--float-height, 96vh) * -0.32), 0) scale(1);
+    opacity: 1;
+    transform: translate3d(calc(var(--drift-x, 22px) * 0.65), calc(var(--float-height, 95vh) * -0.39), 0) scale(1.03, 0.98) rotate(0deg);
   }
-  80% {
-    opacity: 0.96;
+  54% {
+    opacity: 1;
+    transform: translate3d(calc(var(--drift-x, 22px) * -0.4), calc(var(--float-height, 95vh) * -0.68), 0) scale(1) rotate(calc(var(--pop-tilt, -10deg) * -0.18));
+  }
+  82% {
+    opacity: 0.94;
+    transform: translate3d(calc(var(--drift-x, 22px) * 0.35), calc(var(--float-height, 95vh) * -0.9), 0) scale(0.96) rotate(calc(var(--pop-tilt, -10deg) * 0.12));
   }
   100% {
     opacity: 0;
-    transform: translate3d(0, calc(var(--float-height, 96vh) * -1), 0) scale(0.92);
-  }
-}
-
-@keyframes beamSway {
-  from {
-    margin-left: calc(var(--drift, 24px) * -1);
-  }
-  to {
-    margin-left: var(--drift, 24px);
+    transform: translate3d(calc(var(--drift-x, 22px) * 0.12), calc(var(--float-height, 95vh) * -1), 0) scale(0.82) rotate(0deg);
   }
 }
 

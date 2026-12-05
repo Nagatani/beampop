@@ -679,20 +679,23 @@
       return;
     }
 
-    // Default: "float" (bottom-up with configurable max height)
+    // Default: "float" (springy pop-up from bottom with configurable max height)
     el.classList.add("style-float");
     const heightVh = displaySettings.floatHeightVh || 95;
-    const heightScale = 0.5 + 0.5 * (heightVh / 95);
+    const heightScale = 0.55 + 0.45 * (heightVh / 95);
     const x = minX + Math.random() * Math.max(1, maxX - minX);
-    const duration = ((opts.baseDuration ?? 2.8) + Math.random() * 1.4) * heightScale * speedMult;
-    const swayDuration = (1.0 + Math.random() * 0.9).toFixed(2);
-    const drift = Math.round((opts.maxDrift ?? 24) * (0.4 + Math.random() * 0.6));
+    const duration = ((opts.baseDuration ?? 2.7) + Math.random() * 1.1) * heightScale * speedMult;
+    const maxDrift = isWide ? 14 : (opts.maxDrift ?? 34);
+    const driftDir = Math.random() < 0.5 ? -1 : 1;
+    const driftX = Math.round(driftDir * maxDrift * (0.45 + Math.random() * 0.55));
+    const maxTilt = isWide ? 3 : 14;
+    const popTilt = (-maxTilt + Math.random() * (maxTilt * 2)).toFixed(1);
 
     el.style.left = `${x.toFixed(2)}vw`;
     el.style.setProperty("--float-height", `${heightVh}vh`);
     el.style.setProperty("--duration", `${duration.toFixed(2)}s`);
-    el.style.setProperty("--sway-duration", `${swayDuration}s`);
-    el.style.setProperty("--drift", `${drift}px`);
+    el.style.setProperty("--drift-x", `${driftX}px`);
+    el.style.setProperty("--pop-tilt", `${popTilt}deg`);
 
     el.addEventListener("animationend", (event) => {
       if (event.animationName === "beamFloat") {
