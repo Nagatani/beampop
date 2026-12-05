@@ -84,6 +84,85 @@
 
         <section class="settings-section">
           <div class="section-head">
+            <h3>リアクション表示スタイル</h3>
+            <button type="button" id="test-display-style-btn" class="btn btn-secondary">▶ 動きをテスト</button>
+          </div>
+          <div class="display-settings-card">
+            <div id="display-style-group" class="style-grid" role="radiogroup" aria-label="リアクション表示スタイル">
+              <button type="button" class="style-card" data-display-style="float" role="radio" aria-checked="true">
+                <span class="style-card-title">下から浮上</span>
+                <span class="style-card-desc">下からふわっと上昇（高さ調整可）</span>
+              </button>
+              <button type="button" class="style-card" data-display-style="fall-pile" role="radio" aria-checked="false">
+                <span class="style-card-title">降って下部に溜まる</span>
+                <span class="style-card-desc">上から落ちて下端に一定時間滞在</span>
+              </button>
+              <button type="button" class="style-card" data-display-style="corners" role="radio" aria-checked="false">
+                <span class="style-card-title">四隅にポップ</span>
+                <span class="style-card-desc">中央を塞がず四隅に弾んで出現</span>
+              </button>
+              <button type="button" class="style-card" data-display-style="horizontal" role="radio" aria-checked="false">
+                <span class="style-card-title">横移動（流し）</span>
+                <span class="style-card-desc">右から左へ横スクロールで流れる</span>
+              </button>
+              <button type="button" class="style-card" data-display-style="fountain" role="radio" aria-checked="false">
+                <span class="style-card-title">噴水バースト</span>
+                <span class="style-card-desc">下部から放物線を描いて飛び出す</span>
+              </button>
+              <button type="button" class="style-card" data-display-style="random-pop" role="radio" aria-checked="false">
+                <span class="style-card-title">ランダムポップ</span>
+                <span class="style-card-desc">画面内のランダム位置にポンッと出現</span>
+              </button>
+            </div>
+
+            <div class="display-params">
+              <div class="display-param-row" data-for-styles="float">
+                <label class="param-label" for="display-float-height">上昇する高さ（下部だけにする場合は低めに設定）</label>
+                <div class="range-control">
+                  <input type="range" id="display-float-height" min="15" max="95" step="5" value="95" />
+                  <span id="display-float-height-val" class="range-value">95%</span>
+                </div>
+              </div>
+
+              <div class="display-param-row hidden" data-for-styles="fall-pile">
+                <label class="param-label" for="display-pile-stay">下部での滞在時間</label>
+                <div class="range-control">
+                  <input type="range" id="display-pile-stay" min="1" max="30" step="1" value="6" />
+                  <span id="display-pile-stay-val" class="range-value">6秒</span>
+                </div>
+              </div>
+
+              <div class="display-param-row hidden" data-for-styles="corners random-pop">
+                <label class="param-label" for="display-pop-duration">表示時間</label>
+                <div class="range-control">
+                  <input type="range" id="display-pop-duration" min="1.5" max="10" step="0.5" value="3" />
+                  <span id="display-pop-duration-val" class="range-value">3.0秒</span>
+                </div>
+              </div>
+
+              <div class="display-param-row hidden" data-for-styles="horizontal">
+                <span class="param-label">流すエリア</span>
+                <div id="display-horizontal-band" class="segmented-group" role="radiogroup" aria-label="横移動の表示エリア">
+                  <button type="button" class="seg-btn" data-h-band="all" role="radio" aria-checked="true">画面全体</button>
+                  <button type="button" class="seg-btn" data-h-band="top" role="radio" aria-checked="false">上部のみ</button>
+                  <button type="button" class="seg-btn" data-h-band="bottom" role="radio" aria-checked="false">下部のみ</button>
+                </div>
+              </div>
+
+              <div class="display-param-row" data-for-styles="float horizontal fountain">
+                <span class="param-label">移動スピード</span>
+                <div id="display-speed-group" class="segmented-group" role="radiogroup" aria-label="移動スピード">
+                  <button type="button" class="seg-btn" data-speed="slow" role="radio" aria-checked="false">ゆっくり</button>
+                  <button type="button" class="seg-btn" data-speed="normal" role="radio" aria-checked="true">ふつう</button>
+                  <button type="button" class="seg-btn" data-speed="fast" role="radio" aria-checked="false">はやい</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="settings-section">
+          <div class="section-head">
             <h3>リアクション一覧（最大12個）</h3>
             <button type="button" id="add-reaction-btn" class="btn btn-secondary">＋ 追加</button>
           </div>

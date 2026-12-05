@@ -3,6 +3,24 @@
   const MAX_ACTIVE_REACTIONS = 120;
   const STORAGE_KEY = "beampop.config.v1";
   const HUD_STORAGE_KEY = "beampop.hud.v1";
+  const DISPLAY_STORAGE_KEY = "beampop.display.v1";
+
+  const DISPLAY_STYLES = ["float", "fall-pile", "corners", "horizontal", "fountain", "random-pop"];
+
+  const DEFAULT_DISPLAY_SETTINGS = {
+    style: "float",
+    floatHeightVh: 95,
+    pileStaySec: 6,
+    popDurationSec: 3,
+    horizontalBand: "all",
+    speed: "normal"
+  };
+
+  const SPEED_MULTIPLIERS = {
+    slow: 1.45,
+    normal: 1.0,
+    fast: 0.65
+  };
 
   const HUD_POS_LABELS = {
     "top-left": "左上",
@@ -54,6 +72,16 @@
   const positionModeBarEl = document.getElementById("position-mode-bar");
   const positionCancelBtn = document.getElementById("position-cancel-btn");
   const positionDoneBtn = document.getElementById("position-done-btn");
+  const displayStyleGroupEl = document.getElementById("display-style-group");
+  const testDisplayStyleBtn = document.getElementById("test-display-style-btn");
+  const displayFloatHeightInput = document.getElementById("display-float-height");
+  const displayFloatHeightValEl = document.getElementById("display-float-height-val");
+  const displayPileStayInput = document.getElementById("display-pile-stay");
+  const displayPileStayValEl = document.getElementById("display-pile-stay-val");
+  const displayPopDurationInput = document.getElementById("display-pop-duration");
+  const displayPopDurationValEl = document.getElementById("display-pop-duration-val");
+  const displayHorizontalBandEl = document.getElementById("display-horizontal-band");
+  const displaySpeedGroupEl = document.getElementById("display-speed-group");
   const reactionListEl = document.getElementById("reaction-list");
   const addReactionBtn = document.getElementById("add-reaction-btn");
   const presetChipsEl = document.getElementById("preset-chips");
@@ -86,9 +114,85 @@
 
   let draftConfig = cloneConfig(loadSavedConfig() || DEFAULT_CONFIG);
   let hudSettings = loadHudSettings();
+  let displaySettings = loadDisplaySettings();
 
   function cloneConfig(cfg) {
     return JSON.parse(JSON.stringify(cfg));
+  }
+
+  function loadDisplaySettings() {
+    try {
+      const raw = localStorage.getItem(DISPLAY_STORAGE_KEY);
+      if (!raw) return { ...DEFAULT_DISPLAY_SETTINGS };
+      const parsed = JSON.parse(raw);
+      const style = DISPLAY_STYLES.includes(parsed?.style) ? parsed.style : "float";
+      const floatHeightVh = Number.isFinite(parsed?.floatHeightVh)
+        ? Math.min(95, Math.max(15, Math.round(parsed.floatHeightVh)))
+        : 95;
+      const pileStaySec = Number.isFinite(parsed?.pileStaySec)
+        ? Math.min(30, Math.max(1, Math.round(parsed.pileStaySec)))
+        : 6;
+      const popDurationSec = Number.isFinite(parsed?.popDurationSec)
+        ? Math.min(10, Math.max(1.5, Math.round(parsed.popDurationSec * 2) / 2))
+        : 3;
+      const horizontalBand = ["all", "top", "bottom"].includes(parsed?.horizontalBand)
+        ? parsed.horizontalBand
+        : "all";
+      const speed = ["slow", "normal", "fast"].includes(parsed?.speed)
+        ? parsed.speed
+        : "normal";
+      return { style, floatHeightVh, pileStaySec, popDurationSec, horizontalBand, speed };
+    } catch (_err) {
+      return { ...DEFAULT_DISPLAY_SETTINGS };
+    }
+  }
+
+  function persistDisplaySettings() {
+    try {
+      localStorage.setItem(DISPLAY_STORAGE_KEY, JSON.stringify(displaySettings));
+    } catch (_err) {
+      // Ignore quota errors
+    }
+  }
+
+  function renderDisplaySettingsControls() {
+    if (displayStyleGroupEl) {
+      displayStyleGroupEl.querySelectorAll("[data-display-style]").forEach((btn) => {
+        btn.setAttribute("aria-checked", String(btn.dataset.displayStyle === displaySettings.style));
+      });
+    }
+
+    document.querySelectorAll(".display-param-row[data-for-styles]").forEach((row) => {
+      const styles = (row.dataset.forStyles || "").split(/\s+/);
+      row.classList.toggle("hidden", !styles.includes(displaySettings.style));
+    });
+
+    if (displayFloatHeightInput && displayFloatHeightValEl) {
+      displayFloatHeightInput.value = String(displaySettings.floatHeightVh);
+      displayFloatHeightValEl.textContent = `${displaySettings.floatHeightVh}%`;
+    }
+
+    if (displayPileStayInput && displayPileStayValEl) {
+      displayPileStayInput.value = String(displaySettings.pileStaySec);
+      displayPileStayValEl.textContent = `${displaySettings.pileStaySec}秒`;
+    }
+
+    if (displayPopDurationInput && displayPopDurationValEl) {
+      displayPopDurationInput.value = String(displaySettings.popDurationSec);
+      displayPopDurationValEl.textContent = `${displaySettings.popDurationSec.toFixed(1)}秒`;
+    }
+
+    if (displayHorizontalBandEl) {
+      displayHorizontalBandEl.querySelectorAll("[data-h-band]").forEach((btn) => {
+        btn.setAttribute("aria-checked", String(btn.dataset.hBand === displaySettings.horizontalBand));
+      });
+    }
+
+    if (displaySpeedGroupEl) {
+      displaySpeedGroupEl.querySelectorAll("[data-speed]").forEach((btn) => {
+        btn.setAttribute("aria-checked", String(btn.dataset.speed === displaySettings.speed));
+      });
+    }
   }
 
   function loadHudSettings() {
@@ -346,6 +450,7 @@
     settingsBackdropEl.classList.toggle("hidden", !open);
     if (open) {
       renderHudSettingsControls();
+      renderDisplaySettingsControls();
       renderSettingsEditor();
       await setClickThrough(false);
     } else {
@@ -368,17 +473,11 @@
       stageEl.firstElementChild?.remove();
     }
 
+    const style = displaySettings.style || "float";
+    const speedMult = SPEED_MULTIPLIERS[displaySettings.speed] || 1.0;
     const minX = opts.minX ?? 6;
     const maxX = opts.maxX ?? 88;
-    const x = minX + Math.random() * Math.max(1, maxX - minX);
-    const duration = (opts.baseDuration ?? 2.8) + Math.random() * 1.4;
-    const swayDuration = (1.0 + Math.random() * 0.9).toFixed(2);
-    const drift = Math.round((opts.maxDrift ?? 24) * (0.4 + Math.random() * 0.6));
-
-    el.style.left = `${x.toFixed(2)}vw`;
-    el.style.setProperty("--duration", `${duration.toFixed(2)}s`);
-    el.style.setProperty("--sway-duration", `${swayDuration}s`);
-    el.style.setProperty("--drift", `${drift}px`);
+    const isWide = Boolean(opts.isWide);
 
     let removed = false;
     const cleanup = () => {
@@ -386,6 +485,152 @@
       removed = true;
       el.remove();
     };
+
+    if (style === "fall-pile") {
+      el.classList.add("style-fall-pile");
+      const x = minX + Math.random() * Math.max(1, maxX - minX);
+      const fallDuration = 0.7 + Math.random() * 0.32;
+      const landingBottom = 16 + Math.random() * 56;
+      const estHeight = isWide ? 48 : 68;
+      const pileY = Math.max(40, Math.round(window.innerHeight - landingBottom - estHeight));
+      const maxRot = isWide ? 3 : 14;
+      const rot = (-maxRot + Math.random() * (maxRot * 2)).toFixed(1);
+
+      el.style.left = `${x.toFixed(2)}vw`;
+      el.style.setProperty("--fall-duration", `${fallDuration.toFixed(2)}s`);
+      el.style.setProperty("--pile-y", `${pileY}px`);
+      el.style.setProperty("--rot", `${rot}deg`);
+
+      const stayMs = Math.round((displaySettings.pileStaySec || 6) * 1000);
+      const fadeStartMs = Math.round(fallDuration * 1000) + stayMs;
+      setTimeout(() => {
+        if (removed) return;
+        el.classList.add("is-fading");
+      }, fadeStartMs);
+
+      el.addEventListener("animationend", (event) => {
+        if (event.animationName === "beamPileFadeOut") {
+          cleanup();
+        }
+      });
+
+      setTimeout(cleanup, fadeStartMs + 800);
+      stageEl.appendChild(el);
+      return;
+    }
+
+    if (style === "corners") {
+      el.classList.add("style-corners");
+      const corner = Math.floor(Math.random() * 4); // 0: TL, 1: TR, 2: BL, 3: BR
+      const isLeft = corner === 0 || corner === 2;
+      const isTop = corner === 0 || corner === 1;
+
+      const x = isLeft
+        ? 4 + Math.random() * 14
+        : isWide
+          ? 52 + Math.random() * 16
+          : 74 + Math.random() * 14;
+      const y = isTop
+        ? 5 + Math.random() * 16
+        : 72 + Math.random() * 14;
+
+      const duration = (displaySettings.popDurationSec || 3) + Math.random() * 0.5;
+      const maxRot = isWide ? 3 : 12;
+
+      el.style.left = `${x.toFixed(2)}vw`;
+      el.style.top = `${y.toFixed(2)}vh`;
+      el.style.setProperty("--duration", `${duration.toFixed(2)}s`);
+      el.style.setProperty("--rot-start", `${(-maxRot + Math.random() * (maxRot * 2)).toFixed(1)}deg`);
+      el.style.setProperty("--rot-mid", `${(-maxRot * 0.5 + Math.random() * maxRot).toFixed(1)}deg`);
+      el.style.setProperty("--rot-end", `${(-maxRot * 0.3 + Math.random() * (maxRot * 0.6)).toFixed(1)}deg`);
+
+      el.addEventListener("animationend", (event) => {
+        if (event.animationName === "beamPopLife") cleanup();
+      });
+      setTimeout(cleanup, Math.ceil(duration * 1000) + 400);
+      stageEl.appendChild(el);
+      return;
+    }
+
+    if (style === "horizontal") {
+      el.classList.add("style-horizontal");
+      const band = displaySettings.horizontalBand || "all";
+      const minY = band === "bottom" ? 66 : 7;
+      const maxY = band === "top" ? 28 : 84;
+      const y = minY + Math.random() * Math.max(1, maxY - minY);
+      const baseDur = isWide ? 6.8 : 5.2;
+      const duration = (baseDur + Math.random() * 2.2) * speedMult;
+
+      el.style.top = `${y.toFixed(2)}vh`;
+      el.style.setProperty("--duration", `${duration.toFixed(2)}s`);
+
+      el.addEventListener("animationend", (event) => {
+        if (event.animationName === "beamSlideLeft") cleanup();
+      });
+      setTimeout(cleanup, Math.ceil(duration * 1000) + 500);
+      stageEl.appendChild(el);
+      return;
+    }
+
+    if (style === "fountain") {
+      el.classList.add("style-fountain");
+      const originX = isWide ? 24 + Math.random() * 34 : 28 + Math.random() * 44;
+      const burstX = Math.round((Math.random() - 0.5) * (isWide ? 260 : 480));
+      const burstPeak = 38 + Math.random() * 38;
+      const duration = (2.1 + Math.random() * 0.9) * speedMult;
+      const maxRot = isWide ? 5 : 26;
+      const rot = (-maxRot + Math.random() * (maxRot * 2)).toFixed(1);
+
+      el.style.left = `${originX.toFixed(2)}vw`;
+      el.style.setProperty("--burst-x", `${burstX}px`);
+      el.style.setProperty("--burst-peak", `${burstPeak.toFixed(1)}vh`);
+      el.style.setProperty("--rot", `${rot}deg`);
+      el.style.setProperty("--duration", `${duration.toFixed(2)}s`);
+
+      el.addEventListener("animationend", (event) => {
+        if (event.animationName === "beamFountain") cleanup();
+      });
+      setTimeout(cleanup, Math.ceil(duration * 1000) + 400);
+      stageEl.appendChild(el);
+      return;
+    }
+
+    if (style === "random-pop") {
+      el.classList.add("style-random-pop");
+      const x = minX + Math.random() * Math.max(1, maxX - minX);
+      const y = 10 + Math.random() * 72;
+      const duration = (displaySettings.popDurationSec || 3) + Math.random() * 0.6;
+      const maxRot = isWide ? 3 : 12;
+
+      el.style.left = `${x.toFixed(2)}vw`;
+      el.style.top = `${y.toFixed(2)}vh`;
+      el.style.setProperty("--duration", `${duration.toFixed(2)}s`);
+      el.style.setProperty("--rot-start", `${(-maxRot + Math.random() * (maxRot * 2)).toFixed(1)}deg`);
+      el.style.setProperty("--rot-mid", `${(-maxRot * 0.5 + Math.random() * maxRot).toFixed(1)}deg`);
+      el.style.setProperty("--rot-end", `${(-maxRot * 0.3 + Math.random() * (maxRot * 0.6)).toFixed(1)}deg`);
+
+      el.addEventListener("animationend", (event) => {
+        if (event.animationName === "beamPopLife") cleanup();
+      });
+      setTimeout(cleanup, Math.ceil(duration * 1000) + 400);
+      stageEl.appendChild(el);
+      return;
+    }
+
+    // Default: "float" (bottom-up with configurable max height)
+    el.classList.add("style-float");
+    const heightVh = displaySettings.floatHeightVh || 95;
+    const heightScale = 0.5 + 0.5 * (heightVh / 95);
+    const x = minX + Math.random() * Math.max(1, maxX - minX);
+    const duration = ((opts.baseDuration ?? 2.8) + Math.random() * 1.4) * heightScale * speedMult;
+    const swayDuration = (1.0 + Math.random() * 0.9).toFixed(2);
+    const drift = Math.round((opts.maxDrift ?? 24) * (0.4 + Math.random() * 0.6));
+
+    el.style.left = `${x.toFixed(2)}vw`;
+    el.style.setProperty("--float-height", `${heightVh}vh`);
+    el.style.setProperty("--duration", `${duration.toFixed(2)}s`);
+    el.style.setProperty("--sway-duration", `${swayDuration}s`);
+    el.style.setProperty("--drift", `${drift}px`);
 
     el.addEventListener("animationend", (event) => {
       if (event.animationName === "beamFloat") {
@@ -419,7 +664,7 @@
       el.textContent = value;
       const stampSize = 20 + Math.round(Math.random() * 8);
       el.style.setProperty("--stamp-size", `${stampSize}px`);
-      appendFloatingElement(el, { minX: 8, maxX: 74, baseDuration: 3.3, maxDrift: 16 });
+      appendFloatingElement(el, { minX: 8, maxX: 74, baseDuration: 3.3, maxDrift: 16, isWide: true });
     } else {
       el.textContent = value;
       const size = 44 + Math.round(Math.random() * 24);
@@ -433,7 +678,7 @@
     const el = document.createElement("div");
     el.className = "reaction-item is-comment";
     el.textContent = text;
-    appendFloatingElement(el, { minX: 10, maxX: 60, baseDuration: 4.2, maxDrift: 12 });
+    appendFloatingElement(el, { minX: 10, maxX: 60, baseDuration: 4.2, maxDrift: 12, isWide: true });
   }
 
   // --- Image resize helper (keeps data URLs lightweight) ---
@@ -729,8 +974,79 @@
     });
   }
 
+  function setupDisplayControls() {
+    if (displayStyleGroupEl) {
+      displayStyleGroupEl.addEventListener("click", (event) => {
+        const btn = event.target.closest("[data-display-style]");
+        if (!btn) return;
+        const nextStyle = btn.dataset.displayStyle;
+        if (!DISPLAY_STYLES.includes(nextStyle)) return;
+        displaySettings.style = nextStyle;
+        persistDisplaySettings();
+        renderDisplaySettingsControls();
+      });
+    }
+
+    if (displayFloatHeightInput) {
+      displayFloatHeightInput.addEventListener("input", () => {
+        displaySettings.floatHeightVh = parseInt(displayFloatHeightInput.value, 10) || 95;
+        persistDisplaySettings();
+        renderDisplaySettingsControls();
+      });
+    }
+
+    if (displayPileStayInput) {
+      displayPileStayInput.addEventListener("input", () => {
+        displaySettings.pileStaySec = parseInt(displayPileStayInput.value, 10) || 6;
+        persistDisplaySettings();
+        renderDisplaySettingsControls();
+      });
+    }
+
+    if (displayPopDurationInput) {
+      displayPopDurationInput.addEventListener("input", () => {
+        displaySettings.popDurationSec = parseFloat(displayPopDurationInput.value) || 3;
+        persistDisplaySettings();
+        renderDisplaySettingsControls();
+      });
+    }
+
+    if (displayHorizontalBandEl) {
+      displayHorizontalBandEl.addEventListener("click", (event) => {
+        const btn = event.target.closest("[data-h-band]");
+        if (!btn) return;
+        displaySettings.horizontalBand = btn.dataset.hBand;
+        persistDisplaySettings();
+        renderDisplaySettingsControls();
+      });
+    }
+
+    if (displaySpeedGroupEl) {
+      displaySpeedGroupEl.addEventListener("click", (event) => {
+        const btn = event.target.closest("[data-speed]");
+        if (!btn) return;
+        displaySettings.speed = btn.dataset.speed;
+        persistDisplaySettings();
+        renderDisplaySettingsControls();
+      });
+    }
+
+    if (testDisplayStyleBtn) {
+      testDisplayStyleBtn.addEventListener("click", () => {
+        const pool = draftConfig.reactions.length > 0 ? draftConfig.reactions : DEFAULT_CONFIG.reactions;
+        for (let i = 0; i < 5; i++) {
+          setTimeout(() => {
+            const pick = pool[Math.floor(Math.random() * pool.length)];
+            spawnReaction(pick);
+          }, i * 140);
+        }
+      });
+    }
+  }
+
   function setupSettingsControls() {
     setupHudControls();
+    setupDisplayControls();
     renderPresetChips();
 
     settingsCloseBtn.addEventListener("click", () => setSettingsOpen(false));
@@ -777,9 +1093,12 @@
     resetDefaultsBtn.addEventListener("click", () => {
       draftConfig = cloneConfig(DEFAULT_CONFIG);
       hudSettings = { ...DEFAULT_HUD_SETTINGS };
+      displaySettings = { ...DEFAULT_DISPLAY_SETTINGS };
       persistHudSettings();
+      persistDisplaySettings();
       applyHudSettings();
       renderHudSettingsControls();
+      renderDisplaySettingsControls();
       renderSettingsEditor();
       showToast("デフォルト設定を読み込みました（リアクションは「保存して反映」で適用）");
     });
@@ -927,6 +1246,7 @@
   async function bootstrap() {
     applyHudSettings();
     renderHudSettingsControls();
+    renderDisplaySettingsControls();
     setupShortcuts();
     setupSettingsControls();
 
