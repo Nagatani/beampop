@@ -11,6 +11,7 @@ defmodule Beampop.WsHandler do
   @impl true
   def init(opts) do
     role = Keyword.fetch!(opts, :role)
+    remote_ip = Keyword.get(opts, :remote_ip, "unknown")
 
     case role do
       :host ->
@@ -21,7 +22,7 @@ defmodule Beampop.WsHandler do
           {:text, Jason.encode!(%{type: "config", config: config})}
         ]
 
-        {:push, frames, %{role: :host}}
+        {:push, frames, %{role: :host, remote_ip: remote_ip}}
 
       :student ->
         %{config: config} = RoomServer.join_student(self())
@@ -31,7 +32,7 @@ defmodule Beampop.WsHandler do
           {:text, Jason.encode!(%{type: "config", config: config})}
         ]
 
-        {:push, frames, %{role: :student}}
+        {:push, frames, %{role: :student, remote_ip: remote_ip}}
     end
   end
 
@@ -43,7 +44,7 @@ defmodule Beampop.WsHandler do
 
         case Enum.find(Map.get(config, "reactions", []), &(&1["id"] == id)) do
           nil -> :ok
-          reaction -> RoomServer.broadcast_reaction(reaction)
+          reaction -> RoomServer.broadcast_reaction(reaction, state.remote_ip)
         end
 
         {:ok, state}
@@ -52,7 +53,7 @@ defmodule Beampop.WsHandler do
         trimmed = String.trim(emoji)
 
         if byte_size(trimmed) > 0 and byte_size(trimmed) <= 32 do
-          RoomServer.broadcast_reaction(%{"kind" => "emoji", "value" => trimmed})
+          RoomServer.broadcast_reaction(%{"kind" => "emoji", "value" => trimmed}, state.remote_ip)
         end
 
         {:ok, state}
@@ -61,7 +62,7 @@ defmodule Beampop.WsHandler do
         config = RoomServer.get_config()
 
         if Map.get(config, "allow_text", true) do
-          RoomServer.broadcast_text(msg_text)
+          RoomServer.broadcast_text(msg_text, state.remote_ip)
         end
 
         {:ok, state}
@@ -82,17 +83,20 @@ defmodule Beampop.WsHandler do
         value = Map.get(msg, "value") || Map.get(msg, "emoji")
 
         if is_binary(value) and value != "" do
-          RoomServer.broadcast_reaction(%{
-            "kind" => kind,
-            "value" => value,
-            "label" => Map.get(msg, "label", "")
-          })
+          RoomServer.broadcast_reaction(
+            %{
+              "kind" => kind,
+              "value" => value,
+              "label" => Map.get(msg, "label", "")
+            },
+            state.remote_ip
+          )
         end
 
         {:ok, state}
 
       {:ok, %{"type" => "text", "text" => msg_text}} when is_binary(msg_text) ->
-        RoomServer.broadcast_text(msg_text)
+        RoomServer.broadcast_text(msg_text, state.remote_ip)
         {:ok, state}
 
       {:ok, %{"type" => "ping"}} ->

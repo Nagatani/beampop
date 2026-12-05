@@ -28,7 +28,7 @@
 
     <div class="hud-meta">
       <div id="lan-url" class="hud-url">接続先を取得中...</div>
-      <div class="hud-hint">⌘⇧H: HUD切替 / ⌘⇧S: 設定</div>
+      <div class="hud-hint">⌘⇧H: HUD / ⌘⇧S: 設定 / ⌘⇧L: ログ</div>
     </div>
   </aside>
 
@@ -46,13 +46,21 @@
     <div class="settings-panel">
       <div class="settings-header">
         <div>
-          <h2 id="settings-title">BeamPop 設定</h2>
-          <p class="settings-subtitle">リアクションや画面上のQRコード・URL表示をカスタマイズできます</p>
+          <h2 id="settings-title">BeamPop 設定・ログ</h2>
+          <p class="settings-subtitle">リアクション・表示スタイル・コメントログを管理できます</p>
         </div>
-        <button type="button" id="settings-close-btn" class="icon-btn" aria-label="設定を閉じる">✕</button>
+        <div class="header-right">
+          <div id="modal-tab-group" class="segmented-group" role="tablist" aria-label="表示切替">
+            <button type="button" class="seg-btn" data-modal-tab="settings" role="tab" aria-selected="true">設定</button>
+            <button type="button" class="seg-btn" data-modal-tab="logs" role="tab" aria-selected="false">
+              ログ <span id="log-count-badge" class="tab-badge">0</span>
+            </button>
+          </div>
+          <button type="button" id="settings-close-btn" class="icon-btn" aria-label="設定を閉じる">✕</button>
+        </div>
       </div>
 
-      <div class="settings-body">
+      <div id="settings-tab-body" class="settings-body">
         <section class="settings-section">
           <h3>QRコード・URLパネル（HUD）</h3>
           <div class="hud-settings-card">
@@ -182,18 +190,53 @@
             </label>
             <label class="number-label">
               <span>最大文字数</span>
-              <input type="number" id="max-text-length" min="5" max="100" value="40" />
+              <input type="number" id="max-text-length" min="5" max="300" value="40" />
             </label>
           </div>
 
           <div class="test-text-row">
-            <input type="text" id="test-text-input" placeholder="テスト用テキストを入力して表示を確認..." maxlength="100" />
+            <input type="text" id="test-text-input" placeholder="テスト用テキストを入力して表示を確認..." maxlength="300" />
             <button type="button" id="test-text-btn" class="btn btn-secondary">テスト送信</button>
+          </div>
+        </section>
+
+        <section class="settings-section">
+          <h3>セッションログ（自動保存・CSV出力）</h3>
+          <div class="hud-settings-card">
+            <div class="hud-setting-row">
+              <span class="hud-setting-label">ログ操作</span>
+              <div class="hud-position-controls">
+                <button type="button" id="settings-download-csv-btn" class="btn btn-secondary">CSVダウンロード</button>
+                <button type="button" id="settings-open-log-dir-btn" class="btn btn-secondary">自動保存フォルダを開く</button>
+                <button type="button" id="settings-view-logs-btn" class="btn btn-ghost">ログ一覧を見る</button>
+              </div>
+            </div>
+            <div id="settings-log-file-path" class="hud-position-status">自動保存先: 取得中...</div>
           </div>
         </section>
       </div>
 
-      <div class="settings-footer">
+      <div id="logs-tab-body" class="settings-body logs-body hidden">
+        <div class="logs-toolbar">
+          <div id="log-filter-group" class="segmented-group" role="radiogroup" aria-label="ログ種別フィルタ">
+            <button type="button" class="seg-btn" data-log-filter="all" role="radio" aria-checked="true">すべて</button>
+            <button type="button" class="seg-btn" data-log-filter="text" role="radio" aria-checked="false">コメント</button>
+            <button type="button" class="seg-btn" data-log-filter="reaction" role="radio" aria-checked="false">リアクション</button>
+          </div>
+          <input type="search" id="log-search-input" class="log-search-input" placeholder="本文・IPアドレスで検索..." />
+          <div class="logs-toolbar-actions">
+            <button type="button" id="logs-download-csv-btn" class="btn btn-primary">CSVダウンロード</button>
+            <button type="button" id="logs-open-dir-btn" class="btn btn-secondary">フォルダを開く</button>
+            <button type="button" id="logs-clear-btn" class="btn btn-danger">クリア</button>
+          </div>
+        </div>
+        <div id="logs-meta-bar" class="logs-meta-bar">自動保存先: 取得中...</div>
+        <div id="log-list" class="log-list" role="log" aria-live="polite">
+          <div class="log-empty">まだログがありません</div>
+        </div>
+      </div>
+
+      <div id="settings-footer" class="settings-footer">
         <button type="button" id="reset-defaults-btn" class="btn btn-ghost">デフォルトに戻す</button>
         <div class="footer-right">
           <span id="settings-toast" class="settings-toast" role="status" aria-live="polite"></span>

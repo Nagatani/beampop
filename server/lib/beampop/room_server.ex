@@ -21,6 +21,10 @@ defmodule Beampop.RoomServer do
     "max_text_length" => 40
   }
 
+  @max_logs 2000
+  @csv_bom <<0xEF, 0xBB, 0xBF>>
+  @csv_header "timestamp,type,kind,label,content,ip\r\n"
+
   # --- Client API ---
 
   def start_link(_opts) do
@@ -49,18 +53,35 @@ defmodule Beampop.RoomServer do
     GenServer.call(__MODULE__, {:update_config, new_config})
   end
 
-  @spec broadcast_reaction(map() | String.t()) :: :ok
-  def broadcast_reaction(emoji) when is_binary(emoji) do
-    broadcast_reaction(%{"kind" => "emoji", "value" => emoji})
+  @spec broadcast_reaction(map() | String.t(), String.t()) :: :ok
+  def broadcast_reaction(reaction_or_emoji, ip \\ "local")
+
+  def broadcast_reaction(emoji, ip) when is_binary(emoji) do
+    broadcast_reaction(%{"kind" => "emoji", "value" => emoji}, ip)
   end
 
-  def broadcast_reaction(reaction) when is_map(reaction) do
-    GenServer.cast(__MODULE__, {:broadcast_reaction, reaction})
+  def broadcast_reaction(reaction, ip) when is_map(reaction) do
+    GenServer.cast(__MODULE__, {:broadcast_reaction, reaction, normalize_ip(ip)})
   end
 
-  @spec broadcast_text(String.t()) :: :ok
-  def broadcast_text(text) when is_binary(text) do
-    GenServer.cast(__MODULE__, {:broadcast_text, text})
+  @spec broadcast_text(String.t(), String.t()) :: :ok
+  def broadcast_text(text, ip \\ "local") when is_binary(text) do
+    GenServer.cast(__MODULE__, {:broadcast_text, text, normalize_ip(ip)})
+  end
+
+  @spec get_logs() :: %{logs: [map()], log_file: String.t() | nil, log_dir: String.t() | nil}
+  def get_logs do
+    GenServer.call(__MODULE__, :get_logs)
+  end
+
+  @spec export_logs_csv() :: {String.t(), String.t()}
+  def export_logs_csv do
+    GenServer.call(__MODULE__, :export_logs_csv)
+  end
+
+  @spec clear_logs() :: :ok
+  def clear_logs do
+    GenServer.call(__MODULE__, :clear_logs)
   end
 
   @spec get_stats() :: %{student_count: non_neg_integer(), host_count: non_neg_integer()}
@@ -72,7 +93,17 @@ defmodule Beampop.RoomServer do
 
   @impl true
   def init(_) do
-    {:ok, %{hosts: %{}, students: %{}, config: @default_config}}
+    {log_dir, log_file} = init_log_file()
+
+    {:ok,
+     %{
+       hosts: %{},
+       students: %{},
+       config: @default_config,
+       logs: [],
+       log_dir: log_dir,
+       log_file: log_file
+     }}
   end
 
   @impl true
@@ -134,32 +165,87 @@ defmodule Beampop.RoomServer do
   end
 
   @impl true
-  def handle_cast({:broadcast_reaction, reaction}, state) do
+  def handle_call(:get_logs, _from, state) do
+    reply = %{
+      logs: Enum.reverse(state.logs),
+      log_file: state.log_file,
+      log_dir: state.log_dir
+    }
+
+    {:reply, reply, state}
+  end
+
+  @impl true
+  def handle_call(:export_logs_csv, _from, state) do
+    rows =
+      state.logs
+      |> Enum.reverse()
+      |> Enum.map(&format_csv_row/1)
+
+    csv = IO.iodata_to_binary([@csv_bom, @csv_header | rows])
+    filename = if state.log_file, do: Path.basename(state.log_file), else: "beampop-logs.csv"
+    {:reply, {filename, csv}, state}
+  end
+
+  @impl true
+  def handle_call(:clear_logs, _from, state) do
+    {:reply, :ok, %{state | logs: []}}
+  end
+
+  @impl true
+  def handle_cast({:broadcast_reaction, reaction, ip}, state) do
     kind = Map.get(reaction, "kind", "emoji")
     value = Map.get(reaction, "value") || Map.get(reaction, "emoji") || ""
     label = Map.get(reaction, "label", "")
 
     if is_binary(value) and value != "" do
+      id = System.unique_integer([:positive])
+      ts_ms = System.system_time(:millisecond)
+      ts_iso = format_local_timestamp()
+
       payload = %{
         type: "reaction",
         kind: kind,
         value: value,
         emoji: if(kind == "emoji", do: value, else: nil),
         label: label,
-        id: System.unique_integer([:positive]),
-        timestamp: System.system_time(:millisecond)
+        ip: ip,
+        id: id,
+        timestamp: ts_ms,
+        timestamp_iso: ts_iso
       }
 
       Enum.each(Map.keys(state.hosts), fn host_pid ->
         send(host_pid, {:send_json, payload})
       end)
-    end
 
-    {:noreply, state}
+      log_content =
+        if kind == "image" do
+          if label != "", do: "[画像] #{label}", else: "[画像]"
+        else
+          value
+        end
+
+      entry = %{
+        id: id,
+        timestamp: ts_ms,
+        timestamp_iso: ts_iso,
+        type: "reaction",
+        kind: kind,
+        label: label,
+        content: log_content,
+        ip: ip
+      }
+
+      new_state = append_log(state, entry)
+      {:noreply, new_state}
+    else
+      {:noreply, state}
+    end
   end
 
   @impl true
-  def handle_cast({:broadcast_text, raw_text}, state) do
+  def handle_cast({:broadcast_text, raw_text, ip}, state) do
     max_len = Map.get(state.config, "max_text_length", 40)
 
     clean_text =
@@ -169,19 +255,39 @@ defmodule Beampop.RoomServer do
       |> String.slice(0, max_len)
 
     if clean_text != "" do
+      id = System.unique_integer([:positive])
+      ts_ms = System.system_time(:millisecond)
+      ts_iso = format_local_timestamp()
+
       payload = %{
         type: "text",
         text: clean_text,
-        id: System.unique_integer([:positive]),
-        timestamp: System.system_time(:millisecond)
+        ip: ip,
+        id: id,
+        timestamp: ts_ms,
+        timestamp_iso: ts_iso
       }
 
       Enum.each(Map.keys(state.hosts), fn host_pid ->
         send(host_pid, {:send_json, payload})
       end)
-    end
 
-    {:noreply, state}
+      entry = %{
+        id: id,
+        timestamp: ts_ms,
+        timestamp_iso: ts_iso,
+        type: "text",
+        kind: "comment",
+        label: "コメント",
+        content: clean_text,
+        ip: ip
+      }
+
+      new_state = append_log(state, entry)
+      {:noreply, new_state}
+    else
+      {:noreply, state}
+    end
   end
 
   @impl true
@@ -245,7 +351,7 @@ defmodule Beampop.RoomServer do
 
         max_text_length =
           case Map.get(raw, "max_text_length", 40) do
-            n when is_integer(n) and n >= 5 and n <= 100 -> n
+            n when is_integer(n) and n >= 5 and n <= 300 -> n
             _ -> 40
           end
 
@@ -292,4 +398,90 @@ defmodule Beampop.RoomServer do
 
   defp fallback_label("image", _value), do: "スタンプ"
   defp fallback_label(_kind, value), do: String.slice(value, 0, 12)
+
+  defp normalize_ip(ip) when is_binary(ip) do
+    trimmed = String.trim(ip)
+    if trimmed == "", do: "unknown", else: trimmed
+  end
+
+  defp normalize_ip(_), do: "unknown"
+
+  defp append_log(state, entry) do
+    if is_binary(state.log_file) do
+      _ = File.write(state.log_file, format_csv_row(entry), [:append])
+    end
+
+    logs = [entry | state.logs] |> Enum.take(@max_logs)
+    %{state | logs: logs}
+  end
+
+  defp init_log_file do
+    dir = resolve_log_dir()
+
+    case File.mkdir_p(dir) do
+      :ok ->
+        {{y, m, d}, {hh, mm, ss}} = :calendar.local_time()
+        stamp = :io_lib.format("~4..0B-~2..0B-~2..0B_~2..0B~2..0B~2..0B", [y, m, d, hh, mm, ss]) |> IO.iodata_to_binary()
+        file_path = Path.join(dir, "beampop_#{stamp}.csv")
+
+        case File.write(file_path, [@csv_bom, @csv_header]) do
+          :ok ->
+            Logger.info("BeamPop session log file: #{file_path}")
+            {dir, file_path}
+
+          {:error, reason} ->
+            Logger.warning("Failed to initialize log file #{file_path}: #{inspect(reason)}")
+            {dir, nil}
+        end
+
+      {:error, reason} ->
+        Logger.warning("Failed to create log directory #{dir}: #{inspect(reason)}")
+        {nil, nil}
+    end
+  end
+
+  defp resolve_log_dir do
+    case System.get_env("BEAMPOP_LOG_DIR") do
+      dir when is_binary(dir) and dir != "" ->
+        dir
+
+      _ ->
+        base = System.user_home() || File.cwd!()
+        Path.join([base, "Documents", "BeamPop", "logs"])
+    end
+  end
+
+  defp format_local_timestamp do
+    {{y, m, d}, {hh, mm, ss}} = :calendar.local_time()
+    :io_lib.format("~4..0B-~2..0B-~2..0B ~2..0B:~2..0B:~2..0B", [y, m, d, hh, mm, ss])
+    |> IO.iodata_to_binary()
+  end
+
+  defp format_csv_row(entry) do
+    [
+      csv_escape(entry.timestamp_iso),
+      ",",
+      csv_escape(entry.type),
+      ",",
+      csv_escape(entry.kind),
+      ",",
+      csv_escape(entry.label),
+      ",",
+      csv_escape(entry.content),
+      ",",
+      csv_escape(entry.ip),
+      "\r\n"
+    ]
+    |> IO.iodata_to_binary()
+  end
+
+  defp csv_escape(value) do
+    str = to_string(value || "")
+
+    if String.contains?(str, [",", "\"", "\n", "\r"]) do
+      "\"" <> String.replace(str, "\"", "\"\"") <> "\""
+    else
+      str
+    end
+  end
 end

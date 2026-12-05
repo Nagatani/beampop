@@ -68,6 +68,72 @@ fn set_click_through(window: tauri::WebviewWindow, ignore: bool) -> Result<(), S
     Ok(())
 }
 
+fn resolve_log_dir(app: &AppHandle) -> PathBuf {
+    if let Ok(doc_dir) = app.path().document_dir() {
+        return doc_dir.join("BeamPop").join("logs");
+    }
+    if let Ok(data_dir) = app.path().app_local_data_dir() {
+        return data_dir.join("logs");
+    }
+    std::env::temp_dir().join("beampop-logs")
+}
+
+#[tauri::command]
+fn export_logs_csv(app: AppHandle, filename: String, content: String) -> Result<String, String> {
+    let safe_name: String = filename
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        .collect();
+    let final_name = if safe_name.is_empty() || !safe_name.ends_with(".csv") {
+        "beampop-logs.csv".to_string()
+    } else {
+        safe_name
+    };
+
+    let target_dir = app
+        .path()
+        .download_dir()
+        .unwrap_or_else(|_| resolve_log_dir(&app));
+
+    std::fs::create_dir_all(&target_dir).map_err(|err| err.to_string())?;
+    let target_path = target_dir.join(final_name);
+    std::fs::write(&target_path, content.as_bytes()).map_err(|err| err.to_string())?;
+
+    Ok(target_path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn open_log_dir(app: AppHandle) -> Result<String, String> {
+    let log_dir = resolve_log_dir(&app);
+    std::fs::create_dir_all(&log_dir).map_err(|err| err.to_string())?;
+
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg(&log_dir)
+            .spawn()
+            .map_err(|err| err.to_string())?;
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("explorer")
+            .arg(&log_dir)
+            .spawn()
+            .map_err(|err| err.to_string())?;
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        Command::new("xdg-open")
+            .arg(&log_dir)
+            .spawn()
+            .map_err(|err| err.to_string())?;
+    }
+
+    Ok(log_dir.to_string_lossy().to_string())
+}
+
 fn run_release_stop(bin: &Path) -> std::io::Result<()> {
     #[cfg(target_os = "windows")]
     {
@@ -145,6 +211,23 @@ fn register_global_shortcuts(app: &AppHandle) {
             eprintln!("[BeamPop] Failed to register settings shortcut {shortcut}: {err}");
         }
     }
+
+    // Toggle Logs panel: Cmd/Ctrl + Shift + L
+    let logs_shortcuts = [
+        #[cfg(target_os = "macos")]
+        Shortcut::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::KeyL),
+        Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyL),
+    ];
+
+    for shortcut in logs_shortcuts {
+        if let Err(err) = app.global_shortcut().on_shortcut(shortcut, |app, _sc, event| {
+            if event.state() == ShortcutState::Pressed {
+                let _ = app.emit("toggle-logs", ());
+            }
+        }) {
+            eprintln!("[BeamPop] Failed to register logs shortcut {shortcut}: {err}");
+        }
+    }
 }
 
 fn release_bin_name() -> &'static str {
@@ -214,11 +297,12 @@ fn find_dev_server_dir() -> Option<PathBuf> {
     None
 }
 
-fn spawn_release(bin: &Path) -> std::io::Result<Child> {
+fn spawn_release(bin: &Path, log_dir: &Path) -> std::io::Result<Child> {
     #[cfg(target_os = "windows")]
     {
         Command::new("cmd")
             .args(["/C", &bin.to_string_lossy(), "start"])
+            .env("BEAMPOP_LOG_DIR", log_dir)
             .creation_flags(CREATE_NO_WINDOW)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -230,6 +314,7 @@ fn spawn_release(bin: &Path) -> std::io::Result<Child> {
     {
         Command::new(bin)
             .arg("start")
+            .env("BEAMPOP_LOG_DIR", log_dir)
             .stdin(Stdio::null())
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
@@ -237,12 +322,13 @@ fn spawn_release(bin: &Path) -> std::io::Result<Child> {
     }
 }
 
-fn spawn_dev_mix(server_dir: &Path) -> std::io::Result<Child> {
+fn spawn_dev_mix(server_dir: &Path, log_dir: &Path) -> std::io::Result<Child> {
     #[cfg(target_os = "windows")]
     {
         Command::new("cmd")
             .args(["/C", "mix", "run", "--no-halt"])
             .current_dir(server_dir)
+            .env("BEAMPOP_LOG_DIR", log_dir)
             .creation_flags(CREATE_NO_WINDOW)
             .stdin(Stdio::null())
             .stdout(Stdio::inherit())
@@ -255,6 +341,7 @@ fn spawn_dev_mix(server_dir: &Path) -> std::io::Result<Child> {
         Command::new("mix")
             .args(["run", "--no-halt"])
             .current_dir(server_dir)
+            .env("BEAMPOP_LOG_DIR", log_dir)
             .stdin(Stdio::null())
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
@@ -263,8 +350,11 @@ fn spawn_dev_mix(server_dir: &Path) -> std::io::Result<Child> {
 }
 
 fn start_elixir_server(app: &AppHandle) -> Option<ManagedServer> {
+    let log_dir = resolve_log_dir(app);
+    let _ = std::fs::create_dir_all(&log_dir);
+
     if let Some(bin) = find_bundled_release_bin(app) {
-        match spawn_release(&bin) {
+        match spawn_release(&bin, &log_dir) {
             Ok(child) => {
                 eprintln!("[BeamPop] Started bundled Elixir release: {}", bin.display());
                 return Some(ManagedServer {
@@ -282,7 +372,7 @@ fn start_elixir_server(app: &AppHandle) -> Option<ManagedServer> {
     }
 
     let server_dir = find_dev_server_dir()?;
-    match spawn_dev_mix(&server_dir) {
+    match spawn_dev_mix(&server_dir, &log_dir) {
         Ok(child) => {
             eprintln!(
                 "[BeamPop] Started Elixir server via `mix run --no-halt` in {}",
@@ -305,7 +395,11 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(ServerState::new())
-        .invoke_handler(tauri::generate_handler![set_click_through])
+        .invoke_handler(tauri::generate_handler![
+            set_click_through,
+            export_logs_csv,
+            open_log_dir
+        ])
         .setup(|app| {
             let handle = app.handle();
             configure_overlay_window(handle)?;

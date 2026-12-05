@@ -78,4 +78,48 @@ defmodule BeampopTest do
     assert_receive {:send_json, %{type: "stats", student_count: after_count}}, 500
     assert after_count == count - 1
   end
+
+  test "RoomServer records reaction and text logs with IP and exports CSV" do
+    :ok = RoomServer.clear_logs()
+
+    RoomServer.broadcast_reaction(%{"kind" => "emoji", "value" => "🔥", "label" => "熱い"}, "192.168.10.25")
+    RoomServer.broadcast_text("とても分かりやすい説明でした！", "192.168.10.42")
+
+    # Ensure casts are processed before reading logs
+    %{logs: logs, log_file: log_file} = RoomServer.get_logs()
+    assert length(logs) == 2
+
+    [first, second] = logs
+    assert first.type == "reaction"
+    assert first.content == "🔥"
+    assert first.ip == "192.168.10.25"
+
+    assert second.type == "text"
+    assert second.content == "とても分かりやすい説明でした！"
+    assert second.ip == "192.168.10.42"
+
+    # Verify auto-written CSV file on disk if initialized
+    if is_binary(log_file) do
+      assert File.exists?(log_file)
+      disk_csv = File.read!(log_file)
+      assert disk_csv =~ "192.168.10.25"
+      assert disk_csv =~ "とても分かりやすい説明でした！"
+    end
+
+    # Verify GET /api/logs and GET /api/logs/csv endpoints
+    logs_conn = conn(:get, "/api/logs") |> Router.call([])
+    assert logs_conn.status == 200
+    logs_json = Jason.decode!(logs_conn.resp_body)
+    assert length(logs_json["logs"]) == 2
+
+    csv_conn = conn(:get, "/api/logs/csv") |> Router.call([])
+    assert csv_conn.status == 200
+    assert get_resp_header(csv_conn, "content-type") |> List.first() =~ "text/csv"
+    assert csv_conn.resp_body =~ "timestamp,type,kind,label,content,ip"
+    assert csv_conn.resp_body =~ "192.168.10.42"
+
+    del_conn = conn(:delete, "/api/logs") |> Router.call([])
+    assert del_conn.status == 200
+    assert RoomServer.get_logs().logs == []
+  end
 end

@@ -62,9 +62,25 @@
   const studentCountEl = document.getElementById("student-count");
   const wsDotEl = document.getElementById("ws-dot");
 
-  // Settings elements
+  // Settings & Logs elements
   const settingsBackdropEl = document.getElementById("settings-backdrop");
   const settingsCloseBtn = document.getElementById("settings-close-btn");
+  const modalTabGroupEl = document.getElementById("modal-tab-group");
+  const logCountBadgeEl = document.getElementById("log-count-badge");
+  const settingsTabBodyEl = document.getElementById("settings-tab-body");
+  const logsTabBodyEl = document.getElementById("logs-tab-body");
+  const settingsFooterEl = document.getElementById("settings-footer");
+  const settingsDownloadCsvBtn = document.getElementById("settings-download-csv-btn");
+  const settingsOpenLogDirBtn = document.getElementById("settings-open-log-dir-btn");
+  const settingsViewLogsBtn = document.getElementById("settings-view-logs-btn");
+  const settingsLogFilePathEl = document.getElementById("settings-log-file-path");
+  const logFilterGroupEl = document.getElementById("log-filter-group");
+  const logSearchInput = document.getElementById("log-search-input");
+  const logsDownloadCsvBtn = document.getElementById("logs-download-csv-btn");
+  const logsOpenDirBtn = document.getElementById("logs-open-dir-btn");
+  const logsClearBtn = document.getElementById("logs-clear-btn");
+  const logsMetaBarEl = document.getElementById("logs-meta-bar");
+  const logListEl = document.getElementById("log-list");
   const hudModeGroupEl = document.getElementById("hud-mode-group");
   const hudPositionGroupEl = document.getElementById("hud-position-group");
   const hudDragModeBtn = document.getElementById("hud-drag-mode-btn");
@@ -100,6 +116,11 @@
   let pingTimer = null;
   let renderedUrl = null;
   let settingsOpen = false;
+  let activeModalTab = "settings";
+  let sessionLogs = [];
+  let sessionLogFile = null;
+  let logFilter = "all";
+  let logSearchQuery = "";
   let positionMode = false;
   let positionSnapshot = null;
   let pendingCustomPos = null;
@@ -441,7 +462,26 @@
     }
   }
 
-  async function setSettingsOpen(open) {
+  function switchModalTab(tab) {
+    activeModalTab = tab === "logs" ? "logs" : "settings";
+    const isLogs = activeModalTab === "logs";
+
+    if (modalTabGroupEl) {
+      modalTabGroupEl.querySelectorAll("[data-modal-tab]").forEach((btn) => {
+        btn.setAttribute("aria-selected", String(btn.dataset.modalTab === activeModalTab));
+      });
+    }
+
+    if (settingsTabBodyEl) settingsTabBodyEl.classList.toggle("hidden", isLogs);
+    if (logsTabBodyEl) logsTabBodyEl.classList.toggle("hidden", !isLogs);
+    if (settingsFooterEl) settingsFooterEl.classList.toggle("hidden", isLogs);
+
+    if (isLogs) {
+      fetchLogs();
+    }
+  }
+
+  async function setSettingsOpen(open, tab = null) {
     if (!open && positionMode) {
       await exitPositionMode(false, false);
       return;
@@ -449,9 +489,15 @@
     settingsOpen = open;
     settingsBackdropEl.classList.toggle("hidden", !open);
     if (open) {
+      if (tab) {
+        switchModalTab(tab);
+      } else {
+        switchModalTab(activeModalTab);
+      }
       renderHudSettingsControls();
       renderDisplaySettingsControls();
       renderSettingsEditor();
+      fetchLogs();
       await setClickThrough(false);
     } else {
       await setClickThrough(true);
@@ -463,7 +509,23 @@
       exitPositionMode(false, false);
       return;
     }
-    setSettingsOpen(!settingsOpen);
+    if (settingsOpen && activeModalTab === "settings") {
+      setSettingsOpen(false);
+    } else {
+      setSettingsOpen(true, "settings");
+    }
+  }
+
+  function toggleLogs() {
+    if (positionMode) {
+      exitPositionMode(false, false);
+      return;
+    }
+    if (settingsOpen && activeModalTab === "logs") {
+      setSettingsOpen(false);
+    } else {
+      setSettingsOpen(true, "logs");
+    }
   }
 
   // --- Floating overlay renderer ---
@@ -1044,9 +1106,257 @@
     }
   }
 
+  // --- Session Logs Viewer & CSV Export ---
+
+  function updateLogMetaUi() {
+    if (logCountBadgeEl) {
+      logCountBadgeEl.textContent = String(sessionLogs.length);
+    }
+    const metaText = sessionLogFile
+      ? `自動保存先: ${sessionLogFile}`
+      : "自動保存先: （取得中）";
+    if (settingsLogFilePathEl) settingsLogFilePathEl.textContent = metaText;
+    if (logsMetaBarEl) logsMetaBarEl.textContent = metaText;
+  }
+
+  function formatLogTime(entry) {
+    if (typeof entry.timestamp_iso === "string" && entry.timestamp_iso.length >= 19) {
+      return entry.timestamp_iso.slice(11, 19);
+    }
+    if (typeof entry.timestamp === "number") {
+      const d = new Date(entry.timestamp);
+      return d.toTimeString().slice(0, 8);
+    }
+    return "--:--:--";
+  }
+
+  function renderLogList() {
+    updateLogMetaUi();
+    if (!logListEl) return;
+
+    const query = logSearchQuery.trim().toLowerCase();
+    const filtered = sessionLogs
+      .slice()
+      .reverse()
+      .filter((entry) => {
+        if (logFilter === "text" && entry.type !== "text") return false;
+        if (logFilter === "reaction" && entry.type !== "reaction") return false;
+        if (!query) return true;
+        const haystack = `${entry.content || ""} ${entry.label || ""} ${entry.ip || ""}`.toLowerCase();
+        return haystack.includes(query);
+      });
+
+    logListEl.innerHTML = "";
+
+    if (filtered.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "log-empty";
+      empty.textContent =
+        sessionLogs.length === 0
+          ? "まだログがありません（生徒からのリアクション・コメントがここに記録されます）"
+          : "条件に一致するログがありません";
+      logListEl.appendChild(empty);
+      return;
+    }
+
+    filtered.forEach((entry) => {
+      const row = document.createElement("div");
+      row.className = `log-entry ${entry.type === "text" ? "is-comment-entry" : ""}`;
+
+      const timeEl = document.createElement("span");
+      timeEl.className = "log-time";
+      timeEl.textContent = formatLogTime(entry);
+      row.appendChild(timeEl);
+
+      const badge = document.createElement("span");
+      badge.className = `log-type-badge ${entry.type === "text" ? "type-text" : "type-reaction"}`;
+      if (entry.type === "text") {
+        badge.textContent = "コメント";
+      } else if (entry.kind === "image") {
+        badge.textContent = "画像";
+      } else if (entry.kind === "text") {
+        badge.textContent = "スタンプ";
+      } else {
+        badge.textContent = "絵文字";
+      }
+      row.appendChild(badge);
+
+      const contentEl = document.createElement("div");
+      contentEl.className = "log-content";
+      if (entry.type === "reaction" && entry.label && entry.kind === "emoji") {
+        contentEl.textContent = `${entry.content}  (${entry.label})`;
+      } else {
+        contentEl.textContent = entry.content || "";
+      }
+      row.appendChild(contentEl);
+
+      const ipBtn = document.createElement("button");
+      ipBtn.type = "button";
+      ipBtn.className = "log-ip-btn";
+      ipBtn.title = "このIPアドレスで絞り込む";
+      ipBtn.textContent = entry.ip || "unknown";
+      ipBtn.addEventListener("click", () => {
+        if (!logSearchInput) return;
+        const ip = entry.ip || "";
+        logSearchQuery = logSearchQuery === ip ? "" : ip;
+        logSearchInput.value = logSearchQuery;
+        renderLogList();
+      });
+      row.appendChild(ipBtn);
+
+      logListEl.appendChild(row);
+    });
+  }
+
+  function pushLiveLog(entry) {
+    if (entry.id != null && sessionLogs.some((item) => item.id === entry.id)) {
+      return;
+    }
+    sessionLogs.push(entry);
+    if (sessionLogs.length > 2000) {
+      sessionLogs.shift();
+    }
+    if (settingsOpen && activeModalTab === "logs") {
+      renderLogList();
+    } else {
+      updateLogMetaUi();
+    }
+  }
+
+  async function fetchLogs() {
+    try {
+      const res = await fetch(`${DEFAULT_API_BASE}/api/logs`, { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.logs)) {
+        sessionLogs = data.logs;
+      }
+      if (typeof data.log_file === "string") {
+        sessionLogFile = data.log_file;
+      }
+      renderLogList();
+    } catch (_err) {
+      // Ignore transient errors
+    }
+  }
+
+  async function downloadLogsCsv() {
+    try {
+      const res = await fetch(`${DEFAULT_API_BASE}/api/logs/csv`, { cache: "no-store" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const csvText = await res.text();
+      const disp = res.headers.get("content-disposition") || "";
+      const match = disp.match(/filename="([^"]+)"/);
+      const filename = match ? match[1] : `beampop-logs-${Date.now()}.csv`;
+
+      const invoke = window.__TAURI__?.core?.invoke;
+      if (typeof invoke === "function") {
+        const savedPath = await invoke("export_logs_csv", { filename, content: csvText });
+        showToast(`CSVを保存しました: ${savedPath}`);
+        if (logsMetaBarEl) {
+          logsMetaBarEl.textContent = `CSVを保存しました: ${savedPath}`;
+          setTimeout(updateLogMetaUi, 4500);
+        }
+        return;
+      }
+
+      const blob = new Blob([csvText], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast(`CSVをダウンロードしました (${filename})`);
+    } catch (err) {
+      showToast(`CSV保存失敗: ${err.message}`, true);
+    }
+  }
+
+  async function openLogDir() {
+    const invoke = window.__TAURI__?.core?.invoke;
+    if (typeof invoke !== "function") {
+      showToast("フォルダを開く機能はデスクトップアプリ内で利用できます", true);
+      return;
+    }
+    try {
+      await invoke("open_log_dir");
+    } catch (err) {
+      showToast(`フォルダを開けませんでした: ${err}`, true);
+    }
+  }
+
+  async function clearSessionLogs() {
+    try {
+      const res = await fetch(`${DEFAULT_API_BASE}/api/logs`, { method: "DELETE" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      sessionLogs = [];
+      renderLogList();
+      showToast("画面上のログをクリアしました（自動保存ファイルは保持されます）");
+    } catch (err) {
+      showToast(`クリア失敗: ${err.message}`, true);
+    }
+  }
+
+  function setupLogControls() {
+    if (modalTabGroupEl) {
+      modalTabGroupEl.addEventListener("click", (event) => {
+        const btn = event.target.closest("[data-modal-tab]");
+        if (!btn) return;
+        switchModalTab(btn.dataset.modalTab);
+      });
+    }
+
+    if (settingsViewLogsBtn) {
+      settingsViewLogsBtn.addEventListener("click", () => switchModalTab("logs"));
+    }
+
+    if (settingsDownloadCsvBtn) {
+      settingsDownloadCsvBtn.addEventListener("click", () => downloadLogsCsv());
+    }
+
+    if (settingsOpenLogDirBtn) {
+      settingsOpenLogDirBtn.addEventListener("click", () => openLogDir());
+    }
+
+    if (logsDownloadCsvBtn) {
+      logsDownloadCsvBtn.addEventListener("click", () => downloadLogsCsv());
+    }
+
+    if (logsOpenDirBtn) {
+      logsOpenDirBtn.addEventListener("click", () => openLogDir());
+    }
+
+    if (logsClearBtn) {
+      logsClearBtn.addEventListener("click", () => clearSessionLogs());
+    }
+
+    if (logFilterGroupEl) {
+      logFilterGroupEl.addEventListener("click", (event) => {
+        const btn = event.target.closest("[data-log-filter]");
+        if (!btn) return;
+        logFilter = btn.dataset.logFilter || "all";
+        logFilterGroupEl.querySelectorAll("[data-log-filter]").forEach((el) => {
+          el.setAttribute("aria-checked", String(el.dataset.logFilter === logFilter));
+        });
+        renderLogList();
+      });
+    }
+
+    if (logSearchInput) {
+      logSearchInput.addEventListener("input", () => {
+        logSearchQuery = logSearchInput.value;
+        renderLogList();
+      });
+    }
+  }
+
   function setupSettingsControls() {
     setupHudControls();
     setupDisplayControls();
+    setupLogControls();
     renderPresetChips();
 
     settingsCloseBtn.addEventListener("click", () => setSettingsOpen(false));
@@ -1074,7 +1384,7 @@
 
     maxTextLengthInput.addEventListener("change", () => {
       const val = parseInt(maxTextLengthInput.value, 10);
-      draftConfig.max_text_length = Number.isFinite(val) ? Math.min(100, Math.max(5, val)) : 40;
+      draftConfig.max_text_length = Number.isFinite(val) ? Math.min(300, Math.max(5, val)) : 40;
       maxTextLengthInput.value = draftConfig.max_text_length;
     });
 
@@ -1117,7 +1427,7 @@
       const payload = {
         reactions: validReactions,
         allow_text: allowTextCheckbox.checked,
-        max_text_length: Math.min(100, Math.max(5, parseInt(maxTextLengthInput.value, 10) || 40))
+        max_text_length: Math.min(300, Math.max(5, parseInt(maxTextLengthInput.value, 10) || 40))
       };
 
       try {
@@ -1177,8 +1487,32 @@
         const msg = JSON.parse(event.data);
         if (msg.type === "reaction") {
           spawnReaction(msg);
+          const content =
+            msg.kind === "image"
+              ? (msg.label ? `[画像] ${msg.label}` : "[画像]")
+              : (msg.value || msg.emoji || "");
+          pushLiveLog({
+            id: msg.id,
+            timestamp: msg.timestamp || Date.now(),
+            timestamp_iso: msg.timestamp_iso,
+            type: "reaction",
+            kind: msg.kind || "emoji",
+            label: msg.label || "",
+            content,
+            ip: msg.ip || "unknown"
+          });
         } else if (msg.type === "text" && typeof msg.text === "string") {
           spawnComment(msg.text);
+          pushLiveLog({
+            id: msg.id,
+            timestamp: msg.timestamp || Date.now(),
+            timestamp_iso: msg.timestamp_iso,
+            type: "text",
+            kind: "comment",
+            label: "コメント",
+            content: msg.text,
+            ip: msg.ip || "unknown"
+          });
         } else if (msg.type === "stats" && typeof msg.student_count === "number") {
           updateStudentCount(msg.student_count);
         }
@@ -1204,6 +1538,7 @@
       reconnectDelay = Math.min(reconnectDelay * 1.5, 5000);
       await fetchServerInfo();
       connectWebSocket();
+    fetchLogs();
     }, reconnectDelay);
   }
 
@@ -1212,6 +1547,7 @@
     if (tauriEvent && typeof tauriEvent.listen === "function") {
       tauriEvent.listen("toggle-hud", () => toggleHud());
       tauriEvent.listen("toggle-settings", () => toggleSettings());
+      tauriEvent.listen("toggle-logs", () => toggleLogs());
     }
 
     window.addEventListener("keydown", (event) => {
@@ -1239,6 +1575,9 @@
       } else if (isModifier && event.shiftKey && event.key.toLowerCase() === "s") {
         event.preventDefault();
         toggleSettings();
+      } else if (isModifier && event.shiftKey && event.key.toLowerCase() === "l") {
+        event.preventDefault();
+        toggleLogs();
       }
     });
   }
@@ -1270,6 +1609,7 @@
     }
 
     connectWebSocket();
+    fetchLogs();
 
     setInterval(() => {
       fetchServerInfo();

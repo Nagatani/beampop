@@ -68,15 +68,38 @@ defmodule Beampop.Router do
     end
   end
 
-  get "/ws/host" do
+  get "/api/logs" do
+    send_json(conn, 200, Beampop.RoomServer.get_logs())
+  end
+
+  get "/api/logs/csv" do
+    {filename, csv} = Beampop.RoomServer.export_logs_csv()
+
     conn
-    |> WebSockAdapter.upgrade(Beampop.WsHandler, [role: :host], timeout: 60_000)
+    |> put_resp_content_type("text/csv; charset=utf-8")
+    |> put_resp_header("cache-control", "no-store")
+    |> put_resp_header("content-disposition", "attachment; filename=\"#{filename}\"")
+    |> send_resp(200, csv)
+  end
+
+  delete "/api/logs" do
+    Beampop.RoomServer.clear_logs()
+    send_json(conn, 200, %{status: "ok"})
+  end
+
+  get "/ws/host" do
+    remote_ip = format_remote_ip(conn)
+
+    conn
+    |> WebSockAdapter.upgrade(Beampop.WsHandler, [role: :host, remote_ip: remote_ip], timeout: 60_000)
     |> halt()
   end
 
   get "/ws/student" do
+    remote_ip = format_remote_ip(conn)
+
     conn
-    |> WebSockAdapter.upgrade(Beampop.WsHandler, [role: :student], timeout: 60_000)
+    |> WebSockAdapter.upgrade(Beampop.WsHandler, [role: :student, remote_ip: remote_ip], timeout: 60_000)
     |> halt()
   end
 
@@ -110,10 +133,26 @@ defmodule Beampop.Router do
     |> send_resp(status, Jason.encode!(data))
   end
 
+  defp format_remote_ip(conn) do
+    case Plug.Conn.get_req_header(conn, "x-forwarded-for") do
+      [forwarded | _] when is_binary(forwarded) and forwarded != "" ->
+        forwarded |> String.split(",") |> List.first() |> String.trim()
+
+      _ ->
+        case conn.remote_ip do
+          tuple when is_tuple(tuple) ->
+            tuple |> :inet.ntoa() |> to_string()
+
+          _ ->
+            "unknown"
+        end
+    end
+  end
+
   defp cors(conn, _opts) do
     conn
     |> put_resp_header("access-control-allow-origin", "*")
-    |> put_resp_header("access-control-allow-methods", "GET, POST, OPTIONS")
+    |> put_resp_header("access-control-allow-methods", "GET, POST, DELETE, OPTIONS")
     |> put_resp_header("access-control-allow-headers", "content-type")
   end
 end
