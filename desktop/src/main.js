@@ -2,6 +2,21 @@
   const DEFAULT_API_BASE = "http://127.0.0.1:4000";
   const MAX_ACTIVE_REACTIONS = 120;
   const STORAGE_KEY = "beampop.config.v1";
+  const HUD_STORAGE_KEY = "beampop.hud.v1";
+
+  const HUD_POS_LABELS = {
+    "top-left": "左上",
+    "top-right": "右上",
+    "bottom-left": "左下",
+    "bottom-right": "右下"
+  };
+
+  const DEFAULT_HUD_SETTINGS = {
+    mode: "qr",
+    lastVisibleMode: "qr",
+    position: "top-right",
+    customPos: null
+  };
 
   const PRESET_EMOJIS = [
     "🎉", "✨", "💖", "🚀", "🌟", "🙌", "😮", "😂",
@@ -32,6 +47,13 @@
   // Settings elements
   const settingsBackdropEl = document.getElementById("settings-backdrop");
   const settingsCloseBtn = document.getElementById("settings-close-btn");
+  const hudModeGroupEl = document.getElementById("hud-mode-group");
+  const hudPositionGroupEl = document.getElementById("hud-position-group");
+  const hudDragModeBtn = document.getElementById("hud-drag-mode-btn");
+  const hudPositionStatusEl = document.getElementById("hud-position-status");
+  const positionModeBarEl = document.getElementById("position-mode-bar");
+  const positionCancelBtn = document.getElementById("position-cancel-btn");
+  const positionDoneBtn = document.getElementById("position-done-btn");
   const reactionListEl = document.getElementById("reaction-list");
   const addReactionBtn = document.getElementById("add-reaction-btn");
   const presetChipsEl = document.getElementById("preset-chips");
@@ -50,13 +72,198 @@
   let pingTimer = null;
   let renderedUrl = null;
   let settingsOpen = false;
+  let positionMode = false;
+  let positionSnapshot = null;
+  let pendingCustomPos = null;
+  let isDraggingHud = false;
+  let dragPointerId = null;
+  let dragOffsetX = 0;
+  let dragOffsetY = 0;
+  let dragHudWidth = 0;
+  let dragHudHeight = 0;
   let activeEmojiInput = null;
   let toastTimer = null;
 
   let draftConfig = cloneConfig(loadSavedConfig() || DEFAULT_CONFIG);
+  let hudSettings = loadHudSettings();
 
   function cloneConfig(cfg) {
     return JSON.parse(JSON.stringify(cfg));
+  }
+
+  function loadHudSettings() {
+    try {
+      const raw = localStorage.getItem(HUD_STORAGE_KEY);
+      if (!raw) return { ...DEFAULT_HUD_SETTINGS };
+      const parsed = JSON.parse(raw);
+      const mode = ["qr", "url", "hidden"].includes(parsed?.mode) ? parsed.mode : "qr";
+      const lastVisibleMode = ["qr", "url"].includes(parsed?.lastVisibleMode)
+        ? parsed.lastVisibleMode
+        : (mode === "url" ? "url" : "qr");
+      const position = ["top-left", "top-right", "bottom-left", "bottom-right", "custom"].includes(parsed?.position)
+        ? parsed.position
+        : "top-right";
+      const customPos =
+        parsed?.customPos &&
+        Number.isFinite(parsed.customPos.x) &&
+        Number.isFinite(parsed.customPos.y)
+          ? { x: Math.round(parsed.customPos.x), y: Math.round(parsed.customPos.y) }
+          : null;
+      return {
+        mode,
+        lastVisibleMode,
+        position: position === "custom" && !customPos ? "top-right" : position,
+        customPos
+      };
+    } catch (_err) {
+      return { ...DEFAULT_HUD_SETTINGS };
+    }
+  }
+
+  function persistHudSettings() {
+    try {
+      localStorage.setItem(HUD_STORAGE_KEY, JSON.stringify(hudSettings));
+    } catch (_err) {
+      // Ignore quota errors
+    }
+  }
+
+  function clampHudPosition(x, y, width, height) {
+    const margin = 8;
+    const maxX = Math.max(margin, window.innerWidth - width - margin);
+    const maxY = Math.max(margin, window.innerHeight - height - margin);
+    return {
+      x: Math.round(Math.min(maxX, Math.max(margin, x))),
+      y: Math.round(Math.min(maxY, Math.max(margin, y)))
+    };
+  }
+
+  function applyHudSettings() {
+    const effectiveMode =
+      positionMode && hudSettings.mode === "hidden"
+        ? hudSettings.lastVisibleMode || "qr"
+        : hudSettings.mode;
+
+    hudEl.classList.toggle("hidden", !positionMode && hudSettings.mode === "hidden");
+    hudEl.classList.toggle("mode-url", effectiveMode === "url");
+    hudEl.classList.toggle("is-positioning", positionMode);
+    hudEl.classList.toggle("preview-hidden", positionMode && hudSettings.mode === "hidden");
+
+    hudEl.classList.remove("pos-top-left", "pos-top-right", "pos-bottom-left", "pos-bottom-right");
+
+    const activeCustom = positionMode && pendingCustomPos ? pendingCustomPos : hudSettings.customPos;
+    const useCustom = (positionMode && pendingCustomPos) || (hudSettings.position === "custom" && activeCustom);
+
+    if (useCustom && activeCustom) {
+      const rect = hudEl.getBoundingClientRect();
+      const width = rect.width || hudEl.offsetWidth || 192;
+      const height = rect.height || hudEl.offsetHeight || 120;
+      const clamped = clampHudPosition(activeCustom.x, activeCustom.y, width, height);
+      hudEl.style.left = `${clamped.x}px`;
+      hudEl.style.top = `${clamped.y}px`;
+      hudEl.style.right = "auto";
+      hudEl.style.bottom = "auto";
+    } else {
+      hudEl.style.left = "";
+      hudEl.style.top = "";
+      hudEl.style.right = "";
+      hudEl.style.bottom = "";
+      const preset = HUD_POS_LABELS[hudSettings.position] ? hudSettings.position : "top-right";
+      hudEl.classList.add(`pos-${preset}`);
+    }
+  }
+
+  function renderHudSettingsControls() {
+    if (hudModeGroupEl) {
+      hudModeGroupEl.querySelectorAll("[data-hud-mode]").forEach((btn) => {
+        btn.setAttribute("aria-checked", String(btn.dataset.hudMode === hudSettings.mode));
+      });
+    }
+
+    if (hudPositionGroupEl) {
+      hudPositionGroupEl.querySelectorAll("[data-hud-pos]").forEach((btn) => {
+        btn.setAttribute("aria-checked", String(btn.dataset.hudPos === hudSettings.position));
+      });
+    }
+
+    if (hudPositionStatusEl) {
+      if (hudSettings.position === "custom" && hudSettings.customPos) {
+        hudPositionStatusEl.textContent = `現在の位置: カスタム (X: ${hudSettings.customPos.x}px, Y: ${hudSettings.customPos.y}px)`;
+      } else {
+        const label = HUD_POS_LABELS[hudSettings.position] || "右上";
+        hudPositionStatusEl.textContent = `現在の位置: ${label}（プリセット）`;
+      }
+    }
+  }
+
+  function setHudMode(mode) {
+    if (!["qr", "url", "hidden"].includes(mode)) return;
+    hudSettings.mode = mode;
+    if (mode !== "hidden") {
+      hudSettings.lastVisibleMode = mode;
+    }
+    persistHudSettings();
+    applyHudSettings();
+    renderHudSettingsControls();
+  }
+
+  function setHudPresetPosition(pos) {
+    if (!HUD_POS_LABELS[pos]) return;
+    hudSettings.position = pos;
+    hudSettings.customPos = null;
+    persistHudSettings();
+    applyHudSettings();
+    renderHudSettingsControls();
+  }
+
+  async function enterPositionMode() {
+    positionSnapshot = {
+      position: hudSettings.position,
+      customPos: hudSettings.customPos ? { ...hudSettings.customPos } : null
+    };
+    pendingCustomPos = null;
+    positionMode = true;
+    settingsBackdropEl.classList.add("hidden");
+    positionModeBarEl.classList.remove("hidden");
+    applyHudSettings();
+    await setClickThrough(false);
+  }
+
+  async function exitPositionMode(commit, reopenSettings = true) {
+    if (!positionMode) return;
+    if (commit) {
+      if (pendingCustomPos) {
+        hudSettings.position = "custom";
+        hudSettings.customPos = { ...pendingCustomPos };
+        persistHudSettings();
+      }
+    } else if (positionSnapshot) {
+      hudSettings.position = positionSnapshot.position;
+      hudSettings.customPos = positionSnapshot.customPos;
+    }
+
+    positionMode = false;
+    isDraggingHud = false;
+    dragPointerId = null;
+    pendingCustomPos = null;
+    positionSnapshot = null;
+    hudEl.classList.remove("is-dragging");
+    positionModeBarEl.classList.add("hidden");
+    applyHudSettings();
+    renderHudSettingsControls();
+
+    if (reopenSettings) {
+      settingsOpen = true;
+      settingsBackdropEl.classList.remove("hidden");
+      await setClickThrough(false);
+      if (commit) {
+        showToast("HUDの表示位置を更新しました");
+      }
+    } else {
+      settingsOpen = false;
+      settingsBackdropEl.classList.add("hidden");
+      await setClickThrough(true);
+    }
   }
 
   function loadSavedConfig() {
@@ -122,13 +329,23 @@
   }
 
   function toggleHud() {
-    hudEl.classList.toggle("hidden");
+    if (positionMode) return;
+    if (hudSettings.mode === "hidden") {
+      setHudMode(hudSettings.lastVisibleMode || "qr");
+    } else {
+      setHudMode("hidden");
+    }
   }
 
   async function setSettingsOpen(open) {
+    if (!open && positionMode) {
+      await exitPositionMode(false, false);
+      return;
+    }
     settingsOpen = open;
     settingsBackdropEl.classList.toggle("hidden", !open);
     if (open) {
+      renderHudSettingsControls();
       renderSettingsEditor();
       await setClickThrough(false);
     } else {
@@ -137,6 +354,10 @@
   }
 
   function toggleSettings() {
+    if (positionMode) {
+      exitPositionMode(false, false);
+      return;
+    }
     setSettingsOpen(!settingsOpen);
   }
 
@@ -425,7 +646,91 @@
     return res.json();
   }
 
+  function setupHudControls() {
+    if (hudModeGroupEl) {
+      hudModeGroupEl.addEventListener("click", (event) => {
+        const btn = event.target.closest("[data-hud-mode]");
+        if (!btn) return;
+        setHudMode(btn.dataset.hudMode);
+      });
+    }
+
+    if (hudPositionGroupEl) {
+      hudPositionGroupEl.addEventListener("click", (event) => {
+        const btn = event.target.closest("[data-hud-pos]");
+        if (!btn) return;
+        setHudPresetPosition(btn.dataset.hudPos);
+      });
+    }
+
+    if (hudDragModeBtn) {
+      hudDragModeBtn.addEventListener("click", () => {
+        enterPositionMode();
+      });
+    }
+
+    if (positionDoneBtn) {
+      positionDoneBtn.addEventListener("click", () => {
+        exitPositionMode(true, true);
+      });
+    }
+
+    if (positionCancelBtn) {
+      positionCancelBtn.addEventListener("click", () => {
+        exitPositionMode(false, true);
+      });
+    }
+
+    hudEl.addEventListener("pointerdown", (event) => {
+      if (!positionMode || event.button !== 0) return;
+      event.preventDefault();
+      const rect = hudEl.getBoundingClientRect();
+      isDraggingHud = true;
+      dragPointerId = event.pointerId;
+      dragOffsetX = event.clientX - rect.left;
+      dragOffsetY = event.clientY - rect.top;
+      dragHudWidth = rect.width;
+      dragHudHeight = rect.height;
+      hudEl.classList.add("is-dragging");
+      hudEl.setPointerCapture(event.pointerId);
+    });
+
+    hudEl.addEventListener("pointermove", (event) => {
+      if (!positionMode || !isDraggingHud || event.pointerId !== dragPointerId) return;
+      const clamped = clampHudPosition(
+        event.clientX - dragOffsetX,
+        event.clientY - dragOffsetY,
+        dragHudWidth,
+        dragHudHeight
+      );
+      pendingCustomPos = clamped;
+      hudEl.classList.remove("pos-top-left", "pos-top-right", "pos-bottom-left", "pos-bottom-right");
+      hudEl.style.left = `${clamped.x}px`;
+      hudEl.style.top = `${clamped.y}px`;
+      hudEl.style.right = "auto";
+      hudEl.style.bottom = "auto";
+    });
+
+    const stopHudDrag = (event) => {
+      if (!isDraggingHud || event.pointerId !== dragPointerId) return;
+      isDraggingHud = false;
+      hudEl.classList.remove("is-dragging");
+      if (hudEl.hasPointerCapture(event.pointerId)) {
+        hudEl.releasePointerCapture(event.pointerId);
+      }
+      dragPointerId = null;
+    };
+
+    hudEl.addEventListener("pointerup", stopHudDrag);
+    hudEl.addEventListener("pointercancel", stopHudDrag);
+
+    window.addEventListener("resize", () => {
+      applyHudSettings();
+    });
+  }
+
   function setupSettingsControls() {
+    setupHudControls();
     renderPresetChips();
 
     settingsCloseBtn.addEventListener("click", () => setSettingsOpen(false));
@@ -471,8 +776,12 @@
 
     resetDefaultsBtn.addEventListener("click", () => {
       draftConfig = cloneConfig(DEFAULT_CONFIG);
+      hudSettings = { ...DEFAULT_HUD_SETTINGS };
+      persistHudSettings();
+      applyHudSettings();
+      renderHudSettingsControls();
       renderSettingsEditor();
-      showToast("デフォルト設定を読み込みました（「保存して反映」で適用）");
+      showToast("デフォルト設定を読み込みました（リアクションは「保存して反映」で適用）");
     });
 
     saveSettingsBtn.addEventListener("click", async () => {
@@ -587,6 +896,18 @@
     }
 
     window.addEventListener("keydown", (event) => {
+      if (positionMode) {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          exitPositionMode(false, true);
+          return;
+        }
+        if (event.key === "Enter") {
+          event.preventDefault();
+          exitPositionMode(true, true);
+          return;
+        }
+      }
       if (event.key === "Escape" && settingsOpen) {
         event.preventDefault();
         setSettingsOpen(false);
@@ -604,6 +925,8 @@
   }
 
   async function bootstrap() {
+    applyHudSettings();
+    renderHudSettingsControls();
     setupShortcuts();
     setupSettingsControls();
 

@@ -32,18 +32,56 @@
     </div>
   </aside>
 
+  <!-- Position Adjustment Mode Bar -->
+  <div id="position-mode-bar" class="position-mode-bar hidden" role="dialog" aria-label="HUD位置調整モード">
+    <span class="position-mode-text">パネルをドラッグして好きな位置へ移動してください</span>
+    <div class="position-mode-actions">
+      <button type="button" id="position-cancel-btn" class="btn btn-ghost">キャンセル</button>
+      <button type="button" id="position-done-btn" class="btn btn-primary">位置を確定</button>
+    </div>
+  </div>
+
   <!-- Settings Modal (toggled via Cmd/Ctrl + Shift + S) -->
   <div id="settings-backdrop" class="settings-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
     <div class="settings-panel">
       <div class="settings-header">
         <div>
           <h2 id="settings-title">BeamPop 設定</h2>
-          <p class="settings-subtitle">リアクションの絵文字・画像・テキストを自由にカスタマイズできます</p>
+          <p class="settings-subtitle">リアクションや画面上のQRコード・URL表示をカスタマイズできます</p>
         </div>
         <button type="button" id="settings-close-btn" class="icon-btn" aria-label="設定を閉じる">✕</button>
       </div>
 
       <div class="settings-body">
+        <section class="settings-section">
+          <h3>QRコード・URLパネル（HUD）</h3>
+          <div class="hud-settings-card">
+            <div class="hud-setting-row">
+              <span class="hud-setting-label">表示モード</span>
+              <div id="hud-mode-group" class="segmented-group" role="radiogroup" aria-label="HUD表示モード">
+                <button type="button" class="seg-btn" data-hud-mode="qr" role="radio" aria-checked="true">QRコード + URL</button>
+                <button type="button" class="seg-btn" data-hud-mode="url" role="radio" aria-checked="false">URLのみ</button>
+                <button type="button" class="seg-btn" data-hud-mode="hidden" role="radio" aria-checked="false">非表示</button>
+              </div>
+            </div>
+
+            <div class="hud-setting-row">
+              <span class="hud-setting-label">表示位置</span>
+              <div class="hud-position-controls">
+                <div id="hud-position-group" class="position-preset-group" role="radiogroup" aria-label="HUD表示位置プリセット">
+                  <button type="button" class="seg-btn" data-hud-pos="top-left" role="radio" aria-checked="false">左上</button>
+                  <button type="button" class="seg-btn" data-hud-pos="top-right" role="radio" aria-checked="true">右上</button>
+                  <button type="button" class="seg-btn" data-hud-pos="bottom-left" role="radio" aria-checked="false">左下</button>
+                  <button type="button" class="seg-btn" data-hud-pos="bottom-right" role="radio" aria-checked="false">右下</button>
+                </div>
+                <button type="button" id="hud-drag-mode-btn" class="btn btn-secondary">位置をドラッグで調整</button>
+              </div>
+            </div>
+
+            <div id="hud-position-status" class="hud-position-status">現在の位置: 右上（プリセット）</div>
+          </div>
+        </section>
+
         <section class="settings-section">
           <div class="section-head">
             <h3>リアクション一覧（最大12個）</h3>
