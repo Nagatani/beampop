@@ -158,9 +158,8 @@ npm run dev
 
 手元に Windows マシンがない場合は、同梱の [`.github/workflows/release.yml`](.github/workflows/release.yml) を使って GitHub Actions 上で macOS（`.dmg`）と Windows（`.exe` / `.msi`）を同時にビルドできます。
 
-1. このリポジトリを GitHub へ push します。
-2. GitHub の **Actions** タブ → **Build BeamPop Installers** → **Run workflow** をクリック（または `git tag v0.1.0 && git push origin v0.1.0` を実行）。
-3. 完了後、Artifacts から `beampop-macos-arm64` と `beampop-windows-x64` をダウンロードできます。
+1. このリポジトリの `main` ブランチへ push するか、GitHub の **Actions** タブ → **Build BeamPop Installers** → **Run workflow** をクリック（または `git tag v0.1.0 && git push origin v0.1.0` を実行）します。
+2. 完了後、Artifacts から `beampop-macos-arm64` と `beampop-windows-x64` をダウンロードできます。
 
 ---
 
@@ -173,11 +172,17 @@ npm run dev
 | ログ一覧を開く／閉じる | `Cmd + Shift + L`（macOS） / `Ctrl + Shift + L`（Windows） | セッションログ一覧・CSVエクスポート画面を開きます |
 | アプリ終了 | `Cmd + Q`（macOS） / `Alt + F4`（Windows） | オーバーレイと Elixir サーバーを両方終了します |
 
-### PowerPoint / Keynote 発表者モード（マルチディスプレイ）での利用
+### PowerPoint / Keynote 発表者モード（マルチディスプレイ）およびメニューからの操作
 
-1. プロジェクターや外部モニターを接続した状態で BeamPop を起動し、`Cmd + Shift + S`（Windows は `Ctrl + Shift + S`）で設定画面を開きます。
-2. **表示ディスプレイ** で、スライドが映る外部ディスプレイを選択し **「この画面へ移動」** をクリックします（起動後に外部モニターを繋いだ場合は **「再検出」** を押してください）。
-3. PowerPoint / Keynote の発表者モード（スライドショー）を開始します。macOS ではフルスクリーン Space 上の最前面レベル（`NSScreenSaverWindowLevel` + `FullScreenAuxiliary`）で描画されるため、スライドショーの上にもリアクションが表示されます。
+ショートカットキーのほか、以下のメニューからも **表示ディスプレイの切り替え・設定画面を開く・ログ一覧を開く・HUD表示切替・終了** が行えます：
+
+- **macOS:** 画面上部のメニューバー（`BeamPop` / `表示` → `表示ディスプレイ`）またはメニューバー右上の **BeamPop トレイアイコン**
+- **Windows:** タスクバー右下（通知領域）の **BeamPop アイコンを右クリック**（または左クリック）
+
+#### 発表者モードでの手順
+1. プロジェクターや外部モニターを接続した状態で BeamPop を起動します（起動後に接続した場合はメニューの **「ディスプレイを再検出」** を実行）。
+2. メニュー（または `Cmd/Ctrl + Shift + S` の設定画面）の **表示ディスプレイ** からスライドが映る外部ディスプレイを選択します。
+3. PowerPoint / Keynote の発表者モード（スライドショー）を開始します。macOS では `NSScreen` ネイティブ座標と最前面レベル（`NSScreenSaverWindowLevel` + `FullScreenAuxiliary`）で描画されるため、Retina／非Retina が混在する環境でもスライドショーの上へ正確にオーバーレイ表示されます。
 
 ---
 
