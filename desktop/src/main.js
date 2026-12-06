@@ -1632,6 +1632,24 @@
       tauriEvent.listen("toggle-hud", () => toggleHud());
       tauriEvent.listen("toggle-settings", () => toggleSettings());
       tauriEvent.listen("toggle-logs", () => toggleLogs());
+      tauriEvent.listen("open-settings", () => setSettingsOpen(true, "settings"));
+      tauriEvent.listen("open-logs", () => setSettingsOpen(true, "logs"));
+      tauriEvent.listen("monitors-refreshed", () => {
+        if (settingsOpen) refreshMonitorList();
+      });
+      tauriEvent.listen("monitor-changed", (event) => {
+        const moved = event?.payload;
+        if (moved && moved.id) {
+          localStorage.setItem(MONITOR_STORAGE_KEY, moved.id);
+        }
+        applyHudSettings();
+        if (settingsOpen) {
+          refreshMonitorList();
+          if (moved && moved.name) {
+            showToast(`「${moved.name}」へオーバーレイを移動しました`);
+          }
+        }
+      });
     }
 
     window.addEventListener("keydown", (event) => {
