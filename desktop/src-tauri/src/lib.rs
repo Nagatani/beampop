@@ -3,7 +3,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, Monitor, RunEvent, WebviewWindow};
+use tauri::menu::{CheckMenuItem, Menu, MenuBuilder, MenuItem, Submenu, SubmenuBuilder};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewWindow};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 #[cfg(target_os = "windows")]
@@ -11,6 +13,14 @@ use std::os::windows::process::CommandExt;
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+const TRAY_ID: &str = "main-tray";
+const MENU_OPEN_SETTINGS: &str = "menu_open_settings";
+const MENU_OPEN_LOGS: &str = "menu_open_logs";
+const MENU_TOGGLE_HUD: &str = "menu_toggle_hud";
+const MENU_REFRESH_MONITORS: &str = "menu_refresh_monitors";
+const MENU_QUIT: &str = "menu_quit";
+const MENU_MONITOR_PREFIX: &str = "monitor::";
 
 #[derive(Debug, Clone, Serialize)]
 struct MonitorInfo {
@@ -70,84 +80,517 @@ impl ServerState {
     }
 }
 
-fn monitor_id(monitor: &Monitor, index: usize) -> String {
-    let name = monitor
-        .name()
-        .cloned()
-        .unwrap_or_else(|| format!("Display {}", index + 1));
-    let pos = monitor.position();
-    format!("{name}@{},{}", pos.x, pos.y)
-}
+// ============================================================================
+// Multi-monitor & fullscreen overlay positioning (macOS native NSScreen / others)
+// ============================================================================
 
-fn same_monitor(a: &Monitor, b: &Monitor) -> bool {
-    a.position() == b.position() && a.size() == b.size()
-}
-
-fn to_monitor_info(
-    monitor: &Monitor,
-    index: usize,
-    primary: Option<&Monitor>,
-    current: Option<&Monitor>,
-) -> MonitorInfo {
-    let name = monitor
-        .name()
-        .cloned()
-        .unwrap_or_else(|| format!("ディスプレイ {}", index + 1));
-    let size = monitor.size();
-    let pos = monitor.position();
-    MonitorInfo {
-        index,
-        id: monitor_id(monitor, index),
-        name,
-        width: size.width,
-        height: size.height,
-        x: pos.x,
-        y: pos.y,
-        scale_factor: monitor.scale_factor(),
-        is_primary: primary.map(|p| same_monitor(monitor, p)).unwrap_or(false),
-        is_current: current.map(|c| same_monitor(monitor, c)).unwrap_or(false),
-    }
-}
-
-/// Ensures the overlay stays above full-screen slide decks (PowerPoint, Keynote, etc.)
-/// across all macOS Spaces / full-screen workspaces.
 #[cfg(target_os = "macos")]
-fn apply_platform_overlay_level(window: &WebviewWindow) {
-    use objc2_app_kit::{NSScreenSaverWindowLevel, NSWindow, NSWindowCollectionBehavior};
+mod platform_monitors {
+    use super::MonitorInfo;
+    use objc2_app_kit::{NSScreen, NSScreenSaverWindowLevel, NSWindow, NSWindowCollectionBehavior};
+    use objc2_foundation::{MainThreadMarker, NSRect};
+    use std::sync::mpsc;
+    use tauri::WebviewWindow;
 
-    let _ = window.set_visible_on_all_workspaces(true);
+    fn rects_match(a: NSRect, b: NSRect) -> bool {
+        (a.origin.x - b.origin.x).abs() < 2.0
+            && (a.origin.y - b.origin.y).abs() < 2.0
+            && (a.size.width - b.size.width).abs() < 2.0
+            && (a.size.height - b.size.height).abs() < 2.0
+    }
 
-    if let Ok(ns_win_ptr) = window.ns_window() {
+    fn screen_id(name: &str, frame: NSRect) -> String {
+        format!(
+            "{}@{}x{}@{},{}",
+            name,
+            frame.size.width.round() as i32,
+            frame.size.height.round() as i32,
+            frame.origin.x.round() as i32,
+            frame.origin.y.round() as i32
+        )
+    }
+
+    fn apply_overlay_level_on_main(window: &WebviewWindow) {
+        let _ = window.set_visible_on_all_workspaces(true);
+        if let Ok(ns_win_ptr) = window.ns_window() {
+            let ns_win = unsafe { &*(ns_win_ptr as *const NSWindow) };
+            ns_win.setLevel(NSScreenSaverWindowLevel);
+            ns_win.setCollectionBehavior(
+                NSWindowCollectionBehavior::CanJoinAllSpaces
+                    | NSWindowCollectionBehavior::FullScreenAuxiliary
+                    | NSWindowCollectionBehavior::Stationary,
+            );
+            ns_win.orderFrontRegardless();
+        }
+    }
+
+    fn list_on_main(window: &WebviewWindow, mtm: MainThreadMarker) -> Vec<MonitorInfo> {
+        let screens = NSScreen::screens(mtm);
+        let current_frame = window.ns_window().ok().and_then(|ptr| {
+            let ns_win = unsafe { &*(ptr as *const NSWindow) };
+            ns_win.screen().map(|s| s.frame())
+        });
+
+        let mut list = Vec::new();
+        for (idx, screen) in screens.iter().enumerate() {
+            let frame = screen.frame();
+            let scale = screen.backingScaleFactor();
+            let raw_name = screen.localizedName().to_string();
+            let name = if raw_name.trim().is_empty() {
+                format!("ディスプレイ {}", idx + 1)
+            } else {
+                raw_name
+            };
+            let is_primary = idx == 0;
+            let is_current = current_frame.map(|cf| rects_match(cf, frame)).unwrap_or(false);
+
+            list.push(MonitorInfo {
+                index: idx,
+                id: screen_id(&name, frame),
+                name,
+                width: (frame.size.width * scale).round() as u32,
+                height: (frame.size.height * scale).round() as u32,
+                x: frame.origin.x.round() as i32,
+                y: frame.origin.y.round() as i32,
+                scale_factor: scale,
+                is_primary,
+                is_current,
+            });
+        }
+        list
+    }
+
+    fn set_on_main(
+        window: &WebviewWindow,
+        target_id: &str,
+        mtm: MainThreadMarker,
+    ) -> Result<MonitorInfo, String> {
+        let screens = NSScreen::screens(mtm);
+        if screens.is_empty() {
+            return Err("ディスプレイが検出されませんでした".to_string());
+        }
+
+        let mut chosen: Option<(usize, NSRect, String, f64)> = None;
+        for (idx, screen) in screens.iter().enumerate() {
+            let frame = screen.frame();
+            let scale = screen.backingScaleFactor();
+            let raw_name = screen.localizedName().to_string();
+            let name = if raw_name.trim().is_empty() {
+                format!("ディスプレイ {}", idx + 1)
+            } else {
+                raw_name
+            };
+            let id = screen_id(&name, frame);
+
+            if (target_id == "primary" && idx == 0) || id == target_id {
+                chosen = Some((idx, frame, name, scale));
+                break;
+            }
+        }
+
+        let (idx, target_frame, name, scale) = chosen
+            .ok_or_else(|| "指定されたディスプレイが見つかりません".to_string())?;
+
+        let ns_win_ptr = window.ns_window().map_err(|err| err.to_string())?;
         let ns_win = unsafe { &*(ns_win_ptr as *const NSWindow) };
-        ns_win.setLevel(NSScreenSaverWindowLevel);
-        ns_win.setCollectionBehavior(
-            NSWindowCollectionBehavior::CanJoinAllSpaces
-                | NSWindowCollectionBehavior::FullScreenAuxiliary
-                | NSWindowCollectionBehavior::Stationary,
-        );
+
+        // Directly set NSWindow frame in AppKit's unified global point coordinate space.
+        // This avoids Retina (2x) <-> non-Retina (1x) scaling jumps that push windows off-screen.
+        ns_win.setFrame_display(target_frame, true);
+        let _ = window.set_always_on_top(true);
+        apply_overlay_level_on_main(window);
+
+        Ok(MonitorInfo {
+            index: idx,
+            id: screen_id(&name, target_frame),
+            name,
+            width: (target_frame.size.width * scale).round() as u32,
+            height: (target_frame.size.height * scale).round() as u32,
+            x: target_frame.origin.x.round() as i32,
+            y: target_frame.origin.y.round() as i32,
+            scale_factor: scale,
+            is_primary: idx == 0,
+            is_current: true,
+        })
+    }
+
+    pub fn list_monitors(window: &WebviewWindow) -> Result<Vec<MonitorInfo>, String> {
+        if let Some(mtm) = MainThreadMarker::new() {
+            return Ok(list_on_main(window, mtm));
+        }
+
+        let (tx, rx) = mpsc::sync_channel(1);
+        let win = window.clone();
+        window
+            .run_on_main_thread(move || {
+                let res = MainThreadMarker::new()
+                    .map(|mtm| list_on_main(&win, mtm))
+                    .ok_or_else(|| "メインスレッドの取得に失敗しました".to_string());
+                let _ = tx.send(res);
+            })
+            .map_err(|err| err.to_string())?;
+
+        rx.recv().map_err(|err| err.to_string())?
+    }
+
+    pub fn set_monitor(window: &WebviewWindow, target_id: &str) -> Result<MonitorInfo, String> {
+        if let Some(mtm) = MainThreadMarker::new() {
+            return set_on_main(window, target_id, mtm);
+        }
+
+        let (tx, rx) = mpsc::sync_channel(1);
+        let win = window.clone();
+        let id = target_id.to_string();
+        window
+            .run_on_main_thread(move || {
+                let res = MainThreadMarker::new()
+                    .ok_or_else(|| "メインスレッドの取得に失敗しました".to_string())
+                    .and_then(|mtm| set_on_main(&win, &id, mtm));
+                let _ = tx.send(res);
+            })
+            .map_err(|err| err.to_string())?;
+
+        rx.recv().map_err(|err| err.to_string())?
+    }
+
+    pub fn apply_overlay_level(window: &WebviewWindow) {
+        if MainThreadMarker::new().is_some() {
+            apply_overlay_level_on_main(window);
+        } else {
+            let win = window.clone();
+            let _ = window.run_on_main_thread(move || {
+                apply_overlay_level_on_main(&win);
+            });
+        }
     }
 }
 
 #[cfg(not(target_os = "macos"))]
-fn apply_platform_overlay_level(window: &WebviewWindow) {
-    let _ = window.set_visible_on_all_workspaces(true);
+mod platform_monitors {
+    use super::MonitorInfo;
+    use tauri::{Monitor, WebviewWindow};
+
+    fn monitor_id(monitor: &Monitor, index: usize) -> String {
+        let name = monitor
+            .name()
+            .cloned()
+            .unwrap_or_else(|| format!("Display {}", index + 1));
+        let pos = monitor.position();
+        let size = monitor.size();
+        format!("{name}@{}x{}@{},{}", size.width, size.height, pos.x, pos.y)
+    }
+
+    fn same_monitor(a: &Monitor, b: &Monitor) -> bool {
+        a.position() == b.position() && a.size() == b.size()
+    }
+
+    fn to_info(
+        monitor: &Monitor,
+        index: usize,
+        primary: Option<&Monitor>,
+        current: Option<&Monitor>,
+    ) -> MonitorInfo {
+        let name = monitor
+            .name()
+            .cloned()
+            .unwrap_or_else(|| format!("ディスプレイ {}", index + 1));
+        let size = monitor.size();
+        let pos = monitor.position();
+        MonitorInfo {
+            index,
+            id: monitor_id(monitor, index),
+            name,
+            width: size.width,
+            height: size.height,
+            x: pos.x,
+            y: pos.y,
+            scale_factor: monitor.scale_factor(),
+            is_primary: primary.map(|p| same_monitor(monitor, p)).unwrap_or(false),
+            is_current: current.map(|c| same_monitor(monitor, c)).unwrap_or(false),
+        }
+    }
+
+    pub fn list_monitors(window: &WebviewWindow) -> Result<Vec<MonitorInfo>, String> {
+        let monitors = window.available_monitors().map_err(|err| err.to_string())?;
+        let primary = window.primary_monitor().ok().flatten();
+        let current = window.current_monitor().ok().flatten();
+
+        Ok(monitors
+            .iter()
+            .enumerate()
+            .map(|(idx, m)| to_info(m, idx, primary.as_ref(), current.as_ref()))
+            .collect())
+    }
+
+    pub fn set_monitor(window: &WebviewWindow, target_id: &str) -> Result<MonitorInfo, String> {
+        let monitors = window.available_monitors().map_err(|err| err.to_string())?;
+        let primary = window.primary_monitor().ok().flatten();
+
+        let found = if target_id == "primary" {
+            primary
+                .as_ref()
+                .and_then(|p| monitors.iter().enumerate().find(|(_, m)| same_monitor(m, p)))
+                .or_else(|| monitors.first().map(|m| (0, m)))
+        } else {
+            monitors
+                .iter()
+                .enumerate()
+                .find(|(idx, m)| monitor_id(m, *idx) == target_id)
+        };
+
+        let (idx, target) =
+            found.ok_or_else(|| "指定されたディスプレイが見つかりません".to_string())?;
+
+        let pos = *target.position();
+        let size = *target.size();
+
+        // Apply twice to absorb WM_DPICHANGED resizing when moving between monitors with different DPIs.
+        for _ in 0..2 {
+            window
+                .set_position(tauri::Position::Physical(pos))
+                .map_err(|err| err.to_string())?;
+            window
+                .set_size(tauri::Size::Physical(size))
+                .map_err(|err| err.to_string())?;
+        }
+
+        let _ = window.set_always_on_top(true);
+        apply_overlay_level(window);
+
+        Ok(to_info(target, idx, primary.as_ref(), Some(target)))
+    }
+
+    pub fn apply_overlay_level(window: &WebviewWindow) {
+        let _ = window.set_visible_on_all_workspaces(true);
+    }
 }
 
-fn place_window_on_monitor(window: &WebviewWindow, monitor: &Monitor) -> Result<(), String> {
-    let pos = *monitor.position();
-    let size = *monitor.size();
+// ============================================================================
+// Native App Menu (macOS) & System Tray Menu (macOS / Windows)
+// ============================================================================
 
-    window
-        .set_position(tauri::Position::Physical(pos))
-        .map_err(|err| err.to_string())?;
-    window
-        .set_size(tauri::Size::Physical(size))
-        .map_err(|err| err.to_string())?;
-    let _ = window.set_always_on_top(true);
-    apply_platform_overlay_level(window);
+fn format_monitor_menu_label(m: &MonitorInfo) -> String {
+    let mut label = format!("{} ({}×{})", m.name, m.width, m.height);
+    if m.is_primary {
+        label.push_str(" [メイン]");
+    }
+    label
+}
+
+fn build_display_submenu(
+    app: &AppHandle,
+    monitors: &[MonitorInfo],
+) -> tauri::Result<Submenu<tauri::Wry>> {
+    let mut sub = SubmenuBuilder::new(app, "表示ディスプレイ");
+
+    for m in monitors {
+        let item_id = format!("{MENU_MONITOR_PREFIX}{}", m.id);
+        let item = CheckMenuItem::with_id(
+            app,
+            item_id,
+            format_monitor_menu_label(m),
+            true,
+            m.is_current,
+            None::<&str>,
+        )?;
+        sub = sub.item(&item);
+    }
+
+    if !monitors.is_empty() {
+        sub = sub.separator();
+    }
+
+    let refresh_item = MenuItem::with_id(
+        app,
+        MENU_REFRESH_MONITORS,
+        "ディスプレイを再検出",
+        true,
+        None::<&str>,
+    )?;
+    sub = sub.item(&refresh_item);
+
+    sub.build()
+}
+
+fn build_tray_menu(app: &AppHandle, monitors: &[MonitorInfo]) -> tauri::Result<Menu<tauri::Wry>> {
+    let settings_item = MenuItem::with_id(
+        app,
+        MENU_OPEN_SETTINGS,
+        "設定を開く...",
+        true,
+        Some("CmdOrCtrl+Shift+S"),
+    )?;
+    let logs_item = MenuItem::with_id(
+        app,
+        MENU_OPEN_LOGS,
+        "ログ一覧を開く...",
+        true,
+        Some("CmdOrCtrl+Shift+L"),
+    )?;
+    let hud_item = MenuItem::with_id(
+        app,
+        MENU_TOGGLE_HUD,
+        "QRコードパネル (HUD) 表示切替",
+        true,
+        Some("CmdOrCtrl+Shift+H"),
+    )?;
+    let display_sub = build_display_submenu(app, monitors)?;
+    let quit_item = MenuItem::with_id(
+        app,
+        MENU_QUIT,
+        "BeamPop を終了",
+        true,
+        Some("CmdOrCtrl+Q"),
+    )?;
+
+    MenuBuilder::new(app)
+        .item(&settings_item)
+        .item(&logs_item)
+        .item(&hud_item)
+        .separator()
+        .item(&display_sub)
+        .separator()
+        .item(&quit_item)
+        .build()
+}
+
+#[cfg(target_os = "macos")]
+fn build_macos_app_menu(
+    app: &AppHandle,
+    monitors: &[MonitorInfo],
+) -> tauri::Result<Menu<tauri::Wry>> {
+    let settings_item = MenuItem::with_id(
+        app,
+        MENU_OPEN_SETTINGS,
+        "設定を開く...",
+        true,
+        Some("Cmd+Shift+S"),
+    )?;
+    let logs_item = MenuItem::with_id(
+        app,
+        MENU_OPEN_LOGS,
+        "ログ一覧を開く...",
+        true,
+        Some("Cmd+Shift+L"),
+    )?;
+    let quit_item = MenuItem::with_id(app, MENU_QUIT, "BeamPop を終了", true, Some("Cmd+Q"))?;
+
+    let app_sub = SubmenuBuilder::new(app, "BeamPop")
+        .item(&settings_item)
+        .item(&logs_item)
+        .separator()
+        .item(&quit_item)
+        .build()?;
+
+    let hud_item = MenuItem::with_id(
+        app,
+        MENU_TOGGLE_HUD,
+        "QRコードパネル (HUD) 表示切替",
+        true,
+        Some("Cmd+Shift+H"),
+    )?;
+    let display_sub = build_display_submenu(app, monitors)?;
+
+    let view_sub = SubmenuBuilder::new(app, "表示")
+        .item(&hud_item)
+        .separator()
+        .item(&display_sub)
+        .build()?;
+
+    MenuBuilder::new(app)
+        .item(&app_sub)
+        .item(&view_sub)
+        .build()
+}
+
+fn refresh_all_menus(app: &AppHandle) {
+    let monitors = app
+        .get_webview_window("main")
+        .and_then(|win| platform_monitors::list_monitors(&win).ok())
+        .unwrap_or_default();
+
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        if let Ok(menu) = build_tray_menu(app, &monitors) {
+            let _ = tray.set_menu(Some(menu));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(app_menu) = build_macos_app_menu(app, &monitors) {
+            let _ = app.set_menu(app_menu);
+        }
+    }
+}
+
+fn handle_menu_event(app: &AppHandle, menu_id: &str) {
+    match menu_id {
+        MENU_OPEN_SETTINGS => {
+            let _ = app.emit("open-settings", ());
+        }
+        MENU_OPEN_LOGS => {
+            let _ = app.emit("open-logs", ());
+        }
+        MENU_TOGGLE_HUD => {
+            let _ = app.emit("toggle-hud", ());
+        }
+        MENU_REFRESH_MONITORS => {
+            refresh_all_menus(app);
+            let _ = app.emit("monitors-refreshed", ());
+        }
+        MENU_QUIT => {
+            app.state::<ServerState>().stop();
+            app.exit(0);
+        }
+        other => {
+            if let Some(target_id) = other.strip_prefix(MENU_MONITOR_PREFIX) {
+                if let Some(win) = app.get_webview_window("main") {
+                    if let Ok(moved) = platform_monitors::set_monitor(&win, target_id) {
+                        let _ = app.emit("monitor-changed", &moved);
+                        refresh_all_menus(app);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn setup_menus_and_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    let monitors = app
+        .get_webview_window("main")
+        .and_then(|win| platform_monitors::list_monitors(&win).ok())
+        .unwrap_or_default();
+
+    let tray_menu = build_tray_menu(app, &monitors)?;
+    let mut tray_builder = TrayIconBuilder::with_id(TRAY_ID)
+        .menu(&tray_menu)
+        .tooltip("BeamPop — 右クリックでディスプレイ切替・設定")
+        .show_menu_on_left_click(true)
+        .on_menu_event(|app, event| {
+            handle_menu_event(app, event.id().as_ref());
+        });
+
+    if let Some(icon) = app.default_window_icon() {
+        tray_builder = tray_builder.icon(icon.clone());
+    }
+
+    tray_builder.build(app)?;
+
+    #[cfg(target_os = "macos")]
+    {
+        let app_menu = build_macos_app_menu(app, &monitors)?;
+        app.set_menu(app_menu)?;
+        app.on_menu_event(|app, event| {
+            handle_menu_event(app, event.id().as_ref());
+        });
+    }
 
     Ok(())
 }
+
+// ============================================================================
+// Tauri Commands
+// ============================================================================
 
 #[tauri::command]
 fn set_click_through(window: WebviewWindow, ignore: bool) -> Result<(), String> {
@@ -164,39 +607,18 @@ fn set_click_through(window: WebviewWindow, ignore: bool) -> Result<(), String> 
 
 #[tauri::command]
 fn list_monitors(window: WebviewWindow) -> Result<Vec<MonitorInfo>, String> {
-    let monitors = window.available_monitors().map_err(|err| err.to_string())?;
-    let primary = window.primary_monitor().ok().flatten();
-    let current = window.current_monitor().ok().flatten();
-
-    Ok(monitors
-        .iter()
-        .enumerate()
-        .map(|(idx, m)| to_monitor_info(m, idx, primary.as_ref(), current.as_ref()))
-        .collect())
+    platform_monitors::list_monitors(&window)
 }
 
 #[tauri::command]
-fn set_monitor(window: WebviewWindow, target_id: String) -> Result<MonitorInfo, String> {
-    let monitors = window.available_monitors().map_err(|err| err.to_string())?;
-    let primary = window.primary_monitor().ok().flatten();
-
-    let found = if target_id == "primary" {
-        primary
-            .as_ref()
-            .and_then(|p| monitors.iter().enumerate().find(|(_, m)| same_monitor(m, p)))
-            .or_else(|| monitors.first().map(|m| (0, m)))
-    } else {
-        monitors
-            .iter()
-            .enumerate()
-            .find(|(idx, m)| monitor_id(m, *idx) == target_id)
-    };
-
-    let (idx, target) =
-        found.ok_or_else(|| "指定されたディスプレイが見つかりません".to_string())?;
-    place_window_on_monitor(&window, target)?;
-
-    Ok(to_monitor_info(target, idx, primary.as_ref(), Some(target)))
+fn set_monitor(
+    app: AppHandle,
+    window: WebviewWindow,
+    target_id: String,
+) -> Result<MonitorInfo, String> {
+    let moved = platform_monitors::set_monitor(&window, &target_id)?;
+    refresh_all_menus(&app);
+    Ok(moved)
 }
 
 fn resolve_log_dir(app: &AppHandle) -> PathBuf {
@@ -265,6 +687,10 @@ fn open_log_dir(app: AppHandle) -> Result<String, String> {
     Ok(log_dir.to_string_lossy().to_string())
 }
 
+// ============================================================================
+// Elixir Server Lifecycle & Window Setup
+// ============================================================================
+
 fn run_release_stop(bin: &Path) -> std::io::Result<()> {
     #[cfg(target_os = "windows")]
     {
@@ -295,11 +721,9 @@ fn configure_overlay_window(app: &AppHandle) -> Result<(), Box<dyn std::error::E
         .get_webview_window("main")
         .ok_or("main webview window not found")?;
 
-    if let Ok(Some(monitor)) = window.primary_monitor() {
-        let _ = place_window_on_monitor(&window, &monitor);
-    } else {
+    if platform_monitors::set_monitor(&window, "primary").is_err() {
         let _ = window.set_always_on_top(true);
-        apply_platform_overlay_level(&window);
+        platform_monitors::apply_overlay_level(&window);
     }
 
     window.set_ignore_cursor_events(true)?;
@@ -536,6 +960,7 @@ pub fn run() {
             let handle = app.handle();
             configure_overlay_window(handle)?;
             register_global_shortcuts(handle);
+            setup_menus_and_tray(handle)?;
 
             if let Some(server) = start_elixir_server(handle) {
                 app.state::<ServerState>().set(server);
