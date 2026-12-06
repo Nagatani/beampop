@@ -4,6 +4,7 @@
   const STORAGE_KEY = "beampop.config.v1";
   const HUD_STORAGE_KEY = "beampop.hud.v1";
   const DISPLAY_STORAGE_KEY = "beampop.display.v1";
+  const MONITOR_STORAGE_KEY = "beampop.monitor.v1";
 
   const DISPLAY_STYLES = ["float", "fall-pile", "corners", "horizontal", "fountain", "random-pop"];
 
@@ -65,6 +66,9 @@
   // Settings & Logs elements
   const settingsBackdropEl = document.getElementById("settings-backdrop");
   const settingsCloseBtn = document.getElementById("settings-close-btn");
+  const monitorSelectEl = document.getElementById("monitor-select");
+  const refreshMonitorsBtn = document.getElementById("refresh-monitors-btn");
+  const applyMonitorBtn = document.getElementById("apply-monitor-btn");
   const modalTabGroupEl = document.getElementById("modal-tab-group");
   const logCountBadgeEl = document.getElementById("log-count-badge");
   const settingsTabBodyEl = document.getElementById("settings-tab-body");
@@ -433,6 +437,60 @@
     }
   }
 
+  async function refreshMonitorList() {
+    if (!monitorSelectEl) return;
+    const invoke = window.__TAURI__?.core?.invoke;
+    monitorSelectEl.innerHTML = "";
+
+    if (typeof invoke !== "function") {
+      const opt = document.createElement("option");
+      opt.value = "primary";
+      opt.textContent = "プライマリディスプレイ（ブラウザプレビュー）";
+      monitorSelectEl.appendChild(opt);
+      return;
+    }
+
+    try {
+      const monitors = await invoke("list_monitors");
+      const savedId = localStorage.getItem(MONITOR_STORAGE_KEY);
+      monitors.forEach((m) => {
+        const opt = document.createElement("option");
+        opt.value = m.id;
+        const tags = [];
+        if (m.is_primary) tags.push("メイン");
+        if (m.is_current) tags.push("現在表示中");
+        const suffix = tags.length > 0 ? ` [${tags.join(" / ")}]` : "";
+        opt.textContent = `${m.name} (${m.width}×${m.height})${suffix}`;
+        if (m.is_current || (!monitors.some((x) => x.is_current) && m.id === savedId)) {
+          opt.selected = true;
+        }
+        monitorSelectEl.appendChild(opt);
+      });
+    } catch (err) {
+      const opt = document.createElement("option");
+      opt.value = "primary";
+      opt.textContent = `ディスプレイ取得エラー: ${err}`;
+      monitorSelectEl.appendChild(opt);
+    }
+  }
+
+  async function applySelectedMonitor(targetId, silent = false) {
+    const invoke = window.__TAURI__?.core?.invoke;
+    if (typeof invoke !== "function" || !targetId) return;
+    try {
+      const moved = await invoke("set_monitor", { targetId });
+      localStorage.setItem(MONITOR_STORAGE_KEY, moved.id);
+      if (!silent) {
+        await refreshMonitorList();
+        showToast(`「${moved.name}」へオーバーレイを移動しました`);
+      }
+    } catch (err) {
+      if (!silent) {
+        showToast(`ディスプレイ移動失敗: ${err}`, true);
+      }
+    }
+  }
+
   function setWsState(state) {
     wsDotEl.className = `hud-dot ${state}`;
   }
@@ -497,6 +555,7 @@
       renderHudSettingsControls();
       renderDisplaySettingsControls();
       renderSettingsEditor();
+      refreshMonitorList();
       fetchLogs();
       await setClickThrough(false);
     } else {
@@ -1371,6 +1430,19 @@
     setupLogControls();
     renderPresetChips();
 
+    if (refreshMonitorsBtn) {
+      refreshMonitorsBtn.addEventListener("click", async () => {
+        await refreshMonitorList();
+        showToast("ディスプレイ一覧を更新しました");
+      });
+    }
+
+    if (applyMonitorBtn) {
+      applyMonitorBtn.addEventListener("click", () => {
+        applySelectedMonitor(monitorSelectEl?.value);
+      });
+    }
+
     settingsCloseBtn.addEventListener("click", () => setSettingsOpen(false));
 
     settingsBackdropEl.addEventListener("click", (event) => {
@@ -1600,6 +1672,11 @@
     renderDisplaySettingsControls();
     setupShortcuts();
     setupSettingsControls();
+
+    const savedMonitorId = localStorage.getItem(MONITOR_STORAGE_KEY);
+    if (savedMonitorId) {
+      await applySelectedMonitor(savedMonitorId, true);
+    }
 
     let ready = false;
     while (!ready) {

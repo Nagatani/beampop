@@ -62,6 +62,18 @@
 
       <div id="settings-tab-body" class="settings-body">
         <section class="settings-section">
+          <div class="section-head">
+            <h3>表示ディスプレイ（発表者モード・外部モニター対応）</h3>
+            <button type="button" id="refresh-monitors-btn" class="btn btn-secondary">再検出</button>
+          </div>
+          <div class="display-row">
+            <select id="monitor-select" aria-label="表示するディスプレイ"></select>
+            <button type="button" id="apply-monitor-btn" class="btn btn-secondary">この画面へ移動</button>
+          </div>
+          <p class="section-note">PowerPoint / Keynote の発表者モード利用時は、スライドが映っている外部ディスプレイを選択してください。</p>
+        </section>
+
+        <section class="settings-section">
           <h3>QRコード・URLパネル（HUD）</h3>
           <div class="hud-settings-card">
             <div class="hud-setting-row">

@@ -2,7 +2,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 
-use tauri::{AppHandle, Emitter, Manager, RunEvent};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, Monitor, RunEvent, WebviewWindow};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 #[cfg(target_os = "windows")]
@@ -10,6 +11,20 @@ use std::os::windows::process::CommandExt;
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[derive(Debug, Clone, Serialize)]
+struct MonitorInfo {
+    index: usize,
+    id: String,
+    name: String,
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    scale_factor: f64,
+    is_primary: bool,
+    is_current: bool,
+}
 
 struct ManagedServer {
     child: Child,
@@ -55,8 +70,87 @@ impl ServerState {
     }
 }
 
+fn monitor_id(monitor: &Monitor, index: usize) -> String {
+    let name = monitor
+        .name()
+        .cloned()
+        .unwrap_or_else(|| format!("Display {}", index + 1));
+    let pos = monitor.position();
+    format!("{name}@{},{}", pos.x, pos.y)
+}
+
+fn same_monitor(a: &Monitor, b: &Monitor) -> bool {
+    a.position() == b.position() && a.size() == b.size()
+}
+
+fn to_monitor_info(
+    monitor: &Monitor,
+    index: usize,
+    primary: Option<&Monitor>,
+    current: Option<&Monitor>,
+) -> MonitorInfo {
+    let name = monitor
+        .name()
+        .cloned()
+        .unwrap_or_else(|| format!("ディスプレイ {}", index + 1));
+    let size = monitor.size();
+    let pos = monitor.position();
+    MonitorInfo {
+        index,
+        id: monitor_id(monitor, index),
+        name,
+        width: size.width,
+        height: size.height,
+        x: pos.x,
+        y: pos.y,
+        scale_factor: monitor.scale_factor(),
+        is_primary: primary.map(|p| same_monitor(monitor, p)).unwrap_or(false),
+        is_current: current.map(|c| same_monitor(monitor, c)).unwrap_or(false),
+    }
+}
+
+/// Ensures the overlay stays above full-screen slide decks (PowerPoint, Keynote, etc.)
+/// across all macOS Spaces / full-screen workspaces.
+#[cfg(target_os = "macos")]
+fn apply_platform_overlay_level(window: &WebviewWindow) {
+    use objc2_app_kit::{NSScreenSaverWindowLevel, NSWindow, NSWindowCollectionBehavior};
+
+    let _ = window.set_visible_on_all_workspaces(true);
+
+    if let Ok(ns_win_ptr) = window.ns_window() {
+        let ns_win = unsafe { &*(ns_win_ptr as *const NSWindow) };
+        ns_win.setLevel(NSScreenSaverWindowLevel);
+        ns_win.setCollectionBehavior(
+            NSWindowCollectionBehavior::CanJoinAllSpaces
+                | NSWindowCollectionBehavior::FullScreenAuxiliary
+                | NSWindowCollectionBehavior::Stationary,
+        );
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn apply_platform_overlay_level(window: &WebviewWindow) {
+    let _ = window.set_visible_on_all_workspaces(true);
+}
+
+fn place_window_on_monitor(window: &WebviewWindow, monitor: &Monitor) -> Result<(), String> {
+    let pos = *monitor.position();
+    let size = *monitor.size();
+
+    window
+        .set_position(tauri::Position::Physical(pos))
+        .map_err(|err| err.to_string())?;
+    window
+        .set_size(tauri::Size::Physical(size))
+        .map_err(|err| err.to_string())?;
+    let _ = window.set_always_on_top(true);
+    apply_platform_overlay_level(window);
+
+    Ok(())
+}
+
 #[tauri::command]
-fn set_click_through(window: tauri::WebviewWindow, ignore: bool) -> Result<(), String> {
+fn set_click_through(window: WebviewWindow, ignore: bool) -> Result<(), String> {
     window
         .set_ignore_cursor_events(ignore)
         .map_err(|err| err.to_string())?;
@@ -66,6 +160,43 @@ fn set_click_through(window: tauri::WebviewWindow, ignore: bool) -> Result<(), S
     }
 
     Ok(())
+}
+
+#[tauri::command]
+fn list_monitors(window: WebviewWindow) -> Result<Vec<MonitorInfo>, String> {
+    let monitors = window.available_monitors().map_err(|err| err.to_string())?;
+    let primary = window.primary_monitor().ok().flatten();
+    let current = window.current_monitor().ok().flatten();
+
+    Ok(monitors
+        .iter()
+        .enumerate()
+        .map(|(idx, m)| to_monitor_info(m, idx, primary.as_ref(), current.as_ref()))
+        .collect())
+}
+
+#[tauri::command]
+fn set_monitor(window: WebviewWindow, target_id: String) -> Result<MonitorInfo, String> {
+    let monitors = window.available_monitors().map_err(|err| err.to_string())?;
+    let primary = window.primary_monitor().ok().flatten();
+
+    let found = if target_id == "primary" {
+        primary
+            .as_ref()
+            .and_then(|p| monitors.iter().enumerate().find(|(_, m)| same_monitor(m, p)))
+            .or_else(|| monitors.first().map(|m| (0, m)))
+    } else {
+        monitors
+            .iter()
+            .enumerate()
+            .find(|(idx, m)| monitor_id(m, *idx) == target_id)
+    };
+
+    let (idx, target) =
+        found.ok_or_else(|| "指定されたディスプレイが見つかりません".to_string())?;
+    place_window_on_monitor(&window, target)?;
+
+    Ok(to_monitor_info(target, idx, primary.as_ref(), Some(target)))
 }
 
 fn resolve_log_dir(app: &AppHandle) -> PathBuf {
@@ -165,13 +296,12 @@ fn configure_overlay_window(app: &AppHandle) -> Result<(), Box<dyn std::error::E
         .ok_or("main webview window not found")?;
 
     if let Ok(Some(monitor)) = window.primary_monitor() {
-        let pos = *monitor.position();
-        let size = *monitor.size();
-        let _ = window.set_position(tauri::Position::Physical(pos));
-        let _ = window.set_size(tauri::Size::Physical(size));
+        let _ = place_window_on_monitor(&window, &monitor);
+    } else {
+        let _ = window.set_always_on_top(true);
+        apply_platform_overlay_level(&window);
     }
 
-    let _ = window.set_always_on_top(true);
     window.set_ignore_cursor_events(true)?;
 
     Ok(())
@@ -398,7 +528,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             set_click_through,
             export_logs_csv,
-            open_log_dir
+            open_log_dir,
+            list_monitors,
+            set_monitor
         ])
         .setup(|app| {
             let handle = app.handle();

@@ -1098,6 +1098,34 @@ body {
   gap: 8px;
 }
 
+.display-row {
+  display: flex;
+  gap: 8px;
+}
+
+.display-row select {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(15, 23, 42, 0.92);
+  color: #f8fafc;
+  font: inherit;
+  font-size: 0.85rem;
+}
+
+.display-row select:focus {
+  outline: none;
+  border-color: #38bdf8;
+}
+
+.section-note {
+  font-size: 0.76rem;
+  color: #94a3b8;
+  line-height: 1.45;
+}
+
 .settings-footer {
   display: flex;
   align-items: center;
