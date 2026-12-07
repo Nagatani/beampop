@@ -55,6 +55,9 @@
             <button type="button" class="seg-btn" data-modal-tab="logs" role="tab" aria-selected="false">
               ログ <span id="log-count-badge" class="tab-badge">0</span>
             </button>
+            <button type="button" class="seg-btn" data-modal-tab="system" role="tab" aria-selected="false">
+              システム <span id="system-err-badge" class="tab-badge err-badge hidden">0</span>
+            </button>
           </div>
           <button type="button" id="settings-close-btn" class="icon-btn" aria-label="設定を閉じる">✕</button>
         </div>
@@ -245,6 +248,23 @@
         <div id="logs-meta-bar" class="logs-meta-bar">自動保存先: 取得中...</div>
         <div id="log-list" class="log-list" role="log" aria-live="polite">
           <div class="log-empty">まだログがありません</div>
+        </div>
+      </div>
+
+      <div id="system-tab-body" class="settings-body logs-body hidden">
+        <div class="logs-toolbar">
+          <div class="system-status-pill" id="system-server-status">サーバー状態: 確認中...</div>
+          <div class="logs-toolbar-actions">
+            <button type="button" id="system-refresh-btn" class="btn btn-secondary">更新</button>
+            <button type="button" id="system-copy-btn" class="btn btn-secondary">ログをコピー</button>
+            <button type="button" id="system-restart-btn" class="btn btn-primary">サーバー再起動</button>
+            <button type="button" id="system-open-dir-btn" class="btn btn-secondary">フォルダを開く</button>
+            <button type="button" id="system-clear-btn" class="btn btn-danger">クリア</button>
+          </div>
+        </div>
+        <div id="system-meta-bar" class="logs-meta-bar">実行ログファイル: 取得中...</div>
+        <div id="system-log-list" class="system-log-console" role="log" aria-live="polite">
+          <div class="log-empty">まだ実行ログがありません</div>
         </div>
       </div>
 

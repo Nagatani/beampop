@@ -71,9 +71,19 @@
   const applyMonitorBtn = document.getElementById("apply-monitor-btn");
   const modalTabGroupEl = document.getElementById("modal-tab-group");
   const logCountBadgeEl = document.getElementById("log-count-badge");
+  const systemErrBadgeEl = document.getElementById("system-err-badge");
   const settingsTabBodyEl = document.getElementById("settings-tab-body");
   const logsTabBodyEl = document.getElementById("logs-tab-body");
+  const systemTabBodyEl = document.getElementById("system-tab-body");
   const settingsFooterEl = document.getElementById("settings-footer");
+  const systemServerStatusEl = document.getElementById("system-server-status");
+  const systemRefreshBtn = document.getElementById("system-refresh-btn");
+  const systemCopyBtn = document.getElementById("system-copy-btn");
+  const systemRestartBtn = document.getElementById("system-restart-btn");
+  const systemOpenDirBtn = document.getElementById("system-open-dir-btn");
+  const systemClearBtn = document.getElementById("system-clear-btn");
+  const systemMetaBarEl = document.getElementById("system-meta-bar");
+  const systemLogListEl = document.getElementById("system-log-list");
   const settingsDownloadCsvBtn = document.getElementById("settings-download-csv-btn");
   const settingsOpenLogDirBtn = document.getElementById("settings-open-log-dir-btn");
   const settingsViewLogsBtn = document.getElementById("settings-view-logs-btn");
@@ -123,6 +133,9 @@
   let activeModalTab = "settings";
   let sessionLogs = [];
   let sessionLogFile = null;
+  let systemLogLines = [];
+  let systemLogFile = "";
+  let serverOnline = false;
   let logFilter = "all";
   let logSearchQuery = "";
   let positionMode = false;
@@ -521,8 +534,10 @@
   }
 
   function switchModalTab(tab) {
-    activeModalTab = tab === "logs" ? "logs" : "settings";
+    activeModalTab = ["settings", "logs", "system"].includes(tab) ? tab : "settings";
+    const isSettings = activeModalTab === "settings";
     const isLogs = activeModalTab === "logs";
+    const isSystem = activeModalTab === "system";
 
     if (modalTabGroupEl) {
       modalTabGroupEl.querySelectorAll("[data-modal-tab]").forEach((btn) => {
@@ -530,12 +545,15 @@
       });
     }
 
-    if (settingsTabBodyEl) settingsTabBodyEl.classList.toggle("hidden", isLogs);
+    if (settingsTabBodyEl) settingsTabBodyEl.classList.toggle("hidden", !isSettings);
     if (logsTabBodyEl) logsTabBodyEl.classList.toggle("hidden", !isLogs);
-    if (settingsFooterEl) settingsFooterEl.classList.toggle("hidden", isLogs);
+    if (systemTabBodyEl) systemTabBodyEl.classList.toggle("hidden", !isSystem);
+    if (settingsFooterEl) settingsFooterEl.classList.toggle("hidden", !isSettings);
 
     if (isLogs) {
       fetchLogs();
+    } else if (isSystem) {
+      fetchAppLogs();
     }
   }
 
@@ -557,6 +575,7 @@
       renderSettingsEditor();
       refreshMonitorList();
       fetchLogs();
+      fetchAppLogs();
       await setClickThrough(false);
     } else {
       await setClickThrough(true);
@@ -1424,10 +1443,144 @@
     }
   }
 
+  function updateSystemStatusBadge() {
+    if (systemServerStatusEl) {
+      if (serverOnline) {
+        systemServerStatusEl.textContent = "サーバー状態: 稼働中 (127.0.0.1:4000)";
+        systemServerStatusEl.className = "system-status-pill ok";
+      } else {
+        systemServerStatusEl.textContent = "サーバー状態: 未接続（起動待ち／エラー）";
+        systemServerStatusEl.className = "system-status-pill err";
+      }
+    }
+
+    if (systemErrBadgeEl) {
+      const errCount = systemLogLines.filter((l) => l.includes("[ERROR]")).length;
+      systemErrBadgeEl.textContent = String(errCount);
+      systemErrBadgeEl.classList.toggle("hidden", errCount === 0);
+    }
+  }
+
+  function renderSystemLogs() {
+    updateSystemStatusBadge();
+    if (systemMetaBarEl) {
+      systemMetaBarEl.textContent = systemLogFile
+        ? `実行ログファイル: ${systemLogFile}`
+        : "実行ログファイル: 取得中...";
+    }
+    if (!systemLogListEl) return;
+
+    systemLogListEl.innerHTML = "";
+    if (systemLogLines.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "log-empty";
+      empty.textContent = "まだ実行ログがありません";
+      systemLogListEl.appendChild(empty);
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    systemLogLines.forEach((line) => {
+      const row = document.createElement("div");
+      row.className = "sys-log-line";
+      if (line.includes("[ERROR]")) {
+        row.classList.add("is-error");
+      } else if (line.includes("[WARN]")) {
+        row.classList.add("is-warn");
+      } else if (line.includes("[SERVER]")) {
+        row.classList.add("is-server");
+      }
+      row.textContent = line;
+      frag.appendChild(row);
+    });
+    systemLogListEl.appendChild(frag);
+    systemLogListEl.scrollTop = systemLogListEl.scrollHeight;
+  }
+
+  async function fetchAppLogs() {
+    const invoke = window.__TAURI__?.core?.invoke;
+    if (typeof invoke !== "function") return;
+    try {
+      const payload = await invoke("get_app_logs");
+      if (payload && Array.isArray(payload.lines)) {
+        systemLogLines = payload.lines;
+      }
+      if (payload && typeof payload.log_file === "string") {
+        systemLogFile = payload.log_file;
+      }
+      renderSystemLogs();
+    } catch (_err) {
+      // Ignore outside Tauri
+    }
+  }
+
+  async function copySystemLogs() {
+    const text = systemLogLines.join("\n");
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      if (systemMetaBarEl) {
+        const orig = systemMetaBarEl.textContent;
+        systemMetaBarEl.textContent = "実行ログをクリップボードにコピーしました";
+        setTimeout(() => {
+          systemMetaBarEl.textContent = orig;
+        }, 2500);
+      }
+    } catch (_err) {
+      // Ignore clipboard failures
+    }
+  }
+
+  async function restartBackendServer() {
+    const invoke = window.__TAURI__?.core?.invoke;
+    if (typeof invoke !== "function") return;
+    serverOnline = false;
+    updateSystemStatusBadge();
+    try {
+      await invoke("restart_server");
+    } catch (_err) {
+      // Errors are written to runtime logs
+    }
+    await fetchAppLogs();
+    setTimeout(async () => {
+      const ok = await fetchServerInfo();
+      if (ok && (!ws || ws.readyState > WebSocket.OPEN)) {
+        connectWebSocket();
+      }
+      await fetchAppLogs();
+    }, 1500);
+  }
+
+  function setupSystemLogControls() {
+    if (systemRefreshBtn) {
+      systemRefreshBtn.addEventListener("click", () => fetchAppLogs());
+    }
+    if (systemCopyBtn) {
+      systemCopyBtn.addEventListener("click", () => copySystemLogs());
+    }
+    if (systemRestartBtn) {
+      systemRestartBtn.addEventListener("click", () => restartBackendServer());
+    }
+    if (systemOpenDirBtn) {
+      systemOpenDirBtn.addEventListener("click", () => openLogDir());
+    }
+    if (systemClearBtn) {
+      systemClearBtn.addEventListener("click", async () => {
+        const invoke = window.__TAURI__?.core?.invoke;
+        if (typeof invoke === "function") {
+          await invoke("clear_app_logs").catch(() => {});
+        }
+        systemLogLines = [];
+        renderSystemLogs();
+      });
+    }
+  }
+
   function setupSettingsControls() {
     setupHudControls();
     setupDisplayControls();
     setupLogControls();
+    setupSystemLogControls();
     renderPresetChips();
 
     if (refreshMonitorsBtn) {
@@ -1538,8 +1691,12 @@
       if (typeof info.student_count === "number") {
         updateStudentCount(info.student_count);
       }
+      serverOnline = true;
+      updateSystemStatusBadge();
       return true;
     } catch (_err) {
+      serverOnline = false;
+      updateSystemStatusBadge();
       return false;
     }
   }
@@ -1634,6 +1791,19 @@
       tauriEvent.listen("toggle-logs", () => toggleLogs());
       tauriEvent.listen("open-settings", () => setSettingsOpen(true, "settings"));
       tauriEvent.listen("open-logs", () => setSettingsOpen(true, "logs"));
+      tauriEvent.listen("open-system-logs", () => setSettingsOpen(true, "system"));
+      tauriEvent.listen("app-log", (event) => {
+        const line = event?.payload;
+        if (typeof line === "string") {
+          systemLogLines.push(line);
+          if (systemLogLines.length > 600) systemLogLines.shift();
+          if (settingsOpen && activeModalTab === "system") {
+            renderSystemLogs();
+          } else {
+            updateSystemStatusBadge();
+          }
+        }
+      });
       tauriEvent.listen("monitors-refreshed", () => {
         if (settingsOpen) refreshMonitorList();
       });

@@ -1,6 +1,10 @@
+use std::collections::VecDeque;
+use std::fs::OpenOptions;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use tauri::menu::{CheckMenuItem, Menu, MenuBuilder, MenuItem, Submenu, SubmenuBuilder};
@@ -14,9 +18,12 @@ use std::os::windows::process::CommandExt;
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+const MAX_APP_LOG_LINES: usize = 600;
+
 const TRAY_ID: &str = "main-tray";
 const MENU_OPEN_SETTINGS: &str = "menu_open_settings";
 const MENU_OPEN_LOGS: &str = "menu_open_logs";
+const MENU_OPEN_SYSTEM_LOGS: &str = "menu_open_system_logs";
 const MENU_TOGGLE_HUD: &str = "menu_toggle_hud";
 const MENU_REFRESH_MONITORS: &str = "menu_refresh_monitors";
 const MENU_QUIT: &str = "menu_quit";
@@ -34,6 +41,107 @@ struct MonitorInfo {
     scale_factor: f64,
     is_primary: bool,
     is_current: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct AppLogPayload {
+    lines: Vec<String>,
+    log_file: String,
+}
+
+struct AppLogState {
+    lines: Mutex<VecDeque<String>>,
+    log_file: Mutex<Option<PathBuf>>,
+}
+
+impl AppLogState {
+    fn new() -> Self {
+        Self {
+            lines: Mutex::new(VecDeque::with_capacity(MAX_APP_LOG_LINES)),
+            log_file: Mutex::new(None),
+        }
+    }
+
+    fn set_log_file(&self, path: PathBuf) {
+        if let Ok(mut guard) = self.log_file.lock() {
+            *guard = Some(path);
+        }
+    }
+
+    fn get_log_file(&self) -> String {
+        self.log_file
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|p| p.to_string_lossy().to_string()))
+            .unwrap_or_default()
+    }
+
+    fn push(&self, line: String) {
+        if let Ok(mut guard) = self.lines.lock() {
+            if guard.len() >= MAX_APP_LOG_LINES {
+                guard.pop_front();
+            }
+            guard.push_back(line.clone());
+        }
+
+        if let Ok(guard) = self.log_file.lock() {
+            if let Some(ref path) = *guard {
+                if let Some(parent) = path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
+                    let _ = writeln!(file, "{line}");
+                }
+            }
+        }
+    }
+
+    fn snapshot(&self) -> Vec<String> {
+        self.lines
+            .lock()
+            .map(|g| g.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    fn clear(&self) {
+        if let Ok(mut guard) = self.lines.lock() {
+            guard.clear();
+        }
+    }
+}
+
+fn format_timestamp() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let s = secs % 60;
+    let m = (secs / 60) % 60;
+    let h = (secs / 3600) % 24;
+    format!("{h:02}:{m:02}:{s:02}Z")
+}
+
+fn log_app(app: &AppHandle, level: &str, message: impl AsRef<str>) {
+    let line = format!("[{}] [{}] {}", format_timestamp(), level, message.as_ref());
+    eprintln!("[BeamPop] {line}");
+    app.state::<AppLogState>().push(line.clone());
+    let _ = app.emit("app-log", line);
+}
+
+/// Removes Windows extended-length verbatim path prefix (`\\?\`) so `cmd.exe`
+/// and Elixir release `.bat` scripts can resolve paths cleanly.
+fn normalize_path(path: &Path) -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        let s = path.to_string_lossy();
+        if let Some(stripped) = s.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{stripped}"));
+        }
+        if let Some(stripped) = s.strip_prefix(r"\\?\") {
+            return PathBuf::from(stripped);
+        }
+    }
+    path.to_path_buf()
 }
 
 struct ManagedServer {
@@ -194,8 +302,6 @@ mod platform_monitors {
         let ns_win_ptr = window.ns_window().map_err(|err| err.to_string())?;
         let ns_win = unsafe { &*(ns_win_ptr as *const NSWindow) };
 
-        // Directly set NSWindow frame in AppKit's unified global point coordinate space.
-        // This avoids Retina (2x) <-> non-Retina (1x) scaling jumps that push windows off-screen.
         ns_win.setFrame_display(target_frame, true);
         let _ = window.set_always_on_top(true);
         apply_overlay_level_on_main(window);
@@ -344,7 +450,6 @@ mod platform_monitors {
         let pos = *target.position();
         let size = *target.size();
 
-        // Apply twice to absorb WM_DPICHANGED resizing when moving between monitors with different DPIs.
         for _ in 0..2 {
             window
                 .set_position(tauri::Position::Physical(pos))
@@ -427,6 +532,13 @@ fn build_tray_menu(app: &AppHandle, monitors: &[MonitorInfo]) -> tauri::Result<M
         true,
         Some("CmdOrCtrl+Shift+L"),
     )?;
+    let sys_logs_item = MenuItem::with_id(
+        app,
+        MENU_OPEN_SYSTEM_LOGS,
+        "システム実行ログを開く...",
+        true,
+        None::<&str>,
+    )?;
     let hud_item = MenuItem::with_id(
         app,
         MENU_TOGGLE_HUD,
@@ -446,6 +558,7 @@ fn build_tray_menu(app: &AppHandle, monitors: &[MonitorInfo]) -> tauri::Result<M
     MenuBuilder::new(app)
         .item(&settings_item)
         .item(&logs_item)
+        .item(&sys_logs_item)
         .item(&hud_item)
         .separator()
         .item(&display_sub)
@@ -473,11 +586,19 @@ fn build_macos_app_menu(
         true,
         Some("Cmd+Shift+L"),
     )?;
+    let sys_logs_item = MenuItem::with_id(
+        app,
+        MENU_OPEN_SYSTEM_LOGS,
+        "システム実行ログを開く...",
+        true,
+        None::<&str>,
+    )?;
     let quit_item = MenuItem::with_id(app, MENU_QUIT, "BeamPop を終了", true, Some("Cmd+Q"))?;
 
     let app_sub = SubmenuBuilder::new(app, "BeamPop")
         .item(&settings_item)
         .item(&logs_item)
+        .item(&sys_logs_item)
         .separator()
         .item(&quit_item)
         .build()?;
@@ -530,6 +651,9 @@ fn handle_menu_event(app: &AppHandle, menu_id: &str) {
         }
         MENU_OPEN_LOGS => {
             let _ = app.emit("open-logs", ());
+        }
+        MENU_OPEN_SYSTEM_LOGS => {
+            let _ = app.emit("open-system-logs", ());
         }
         MENU_TOGGLE_HUD => {
             let _ = app.emit("toggle-hud", ());
@@ -621,14 +745,47 @@ fn set_monitor(
     Ok(moved)
 }
 
+#[tauri::command]
+fn get_app_logs(app: AppHandle) -> AppLogPayload {
+    let state = app.state::<AppLogState>();
+    AppLogPayload {
+        lines: state.snapshot(),
+        log_file: state.get_log_file(),
+    }
+}
+
+#[tauri::command]
+fn clear_app_logs(app: AppHandle) {
+    app.state::<AppLogState>().clear();
+}
+
+#[tauri::command]
+fn restart_server(app: AppHandle) -> Result<(), String> {
+    log_app(&app, "INFO", "Restarting Elixir server by user request...");
+    app.state::<ServerState>().stop();
+    if let Some(server) = start_elixir_server(&app) {
+        app.state::<ServerState>().set(server);
+        Ok(())
+    } else {
+        Err("サーバーの起動に失敗しました。システム実行ログを確認してください。".to_string())
+    }
+}
+
 fn resolve_log_dir(app: &AppHandle) -> PathBuf {
     if let Ok(doc_dir) = app.path().document_dir() {
-        return doc_dir.join("BeamPop").join("logs");
+        return normalize_path(&doc_dir.join("BeamPop").join("logs"));
     }
     if let Ok(data_dir) = app.path().app_local_data_dir() {
-        return data_dir.join("logs");
+        return normalize_path(&data_dir.join("logs"));
     }
-    std::env::temp_dir().join("beampop-logs")
+    normalize_path(&std::env::temp_dir().join("beampop-logs"))
+}
+
+fn resolve_release_tmp_dir(app: &AppHandle) -> PathBuf {
+    if let Ok(data_dir) = app.path().app_local_data_dir() {
+        return normalize_path(&data_dir.join("release-tmp"));
+    }
+    normalize_path(&std::env::temp_dir().join("beampop-release-tmp"))
 }
 
 #[tauri::command]
@@ -692,10 +849,13 @@ fn open_log_dir(app: AppHandle) -> Result<String, String> {
 // ============================================================================
 
 fn run_release_stop(bin: &Path) -> std::io::Result<()> {
+    let bin = normalize_path(bin);
+
     #[cfg(target_os = "windows")]
     {
-        Command::new("cmd")
-            .args(["/C", &bin.to_string_lossy(), "stop"])
+        Command::new(&bin)
+            .arg("stop")
+            .env("RELEASE_DISTRIBUTION", "none")
             .creation_flags(CREATE_NO_WINDOW)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -705,8 +865,9 @@ fn run_release_stop(bin: &Path) -> std::io::Result<()> {
 
     #[cfg(not(target_os = "windows"))]
     {
-        Command::new(bin)
+        Command::new(&bin)
             .arg("stop")
+            .env("RELEASE_DISTRIBUTION", "none")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -732,7 +893,6 @@ fn configure_overlay_window(app: &AppHandle) -> Result<(), Box<dyn std::error::E
 }
 
 fn register_global_shortcuts(app: &AppHandle) {
-    // Toggle HUD visibility: Cmd/Ctrl + Shift + H
     let hud_shortcuts = [
         #[cfg(target_os = "macos")]
         Shortcut::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::KeyH),
@@ -745,11 +905,14 @@ fn register_global_shortcuts(app: &AppHandle) {
                 let _ = app.emit("toggle-hud", ());
             }
         }) {
-            eprintln!("[BeamPop] Failed to register HUD shortcut {shortcut}: {err}");
+            log_app(
+                app,
+                "WARN",
+                format!("Failed to register HUD shortcut {shortcut}: {err}"),
+            );
         }
     }
 
-    // Toggle Settings panel: Cmd/Ctrl + Shift + S
     let settings_shortcuts = [
         #[cfg(target_os = "macos")]
         Shortcut::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::KeyS),
@@ -762,11 +925,14 @@ fn register_global_shortcuts(app: &AppHandle) {
                 let _ = app.emit("toggle-settings", ());
             }
         }) {
-            eprintln!("[BeamPop] Failed to register settings shortcut {shortcut}: {err}");
+            log_app(
+                app,
+                "WARN",
+                format!("Failed to register settings shortcut {shortcut}: {err}"),
+            );
         }
     }
 
-    // Toggle Logs panel: Cmd/Ctrl + Shift + L
     let logs_shortcuts = [
         #[cfg(target_os = "macos")]
         Shortcut::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::KeyL),
@@ -779,7 +945,11 @@ fn register_global_shortcuts(app: &AppHandle) {
                 let _ = app.emit("toggle-logs", ());
             }
         }) {
-            eprintln!("[BeamPop] Failed to register logs shortcut {shortcut}: {err}");
+            log_app(
+                app,
+                "WARN",
+                format!("Failed to register logs shortcut {shortcut}: {err}"),
+            );
         }
     }
 }
@@ -798,27 +968,50 @@ fn release_bin_name() -> &'static str {
 fn find_bundled_release_bin(app: &AppHandle) -> Option<PathBuf> {
     let bin_name = release_bin_name();
 
-    if let Ok(res_dir) = app.path().resource_dir() {
+    if let Ok(raw_res_dir) = app.path().resource_dir() {
+        let res_dir = normalize_path(&raw_res_dir);
+        log_app(app, "INFO", format!("Resource dir: {}", res_dir.display()));
+
         let candidates = [
             res_dir.join("resources").join("server").join("bin").join(bin_name),
             res_dir.join("server").join("bin").join(bin_name),
         ];
+
         for path in candidates {
-            if path.is_file() {
+            let exists = path.is_file();
+            log_app(
+                app,
+                "INFO",
+                format!(
+                    "Checking bundled server candidate: {} (exists={})",
+                    path.display(),
+                    exists
+                ),
+            );
+            if exists {
                 return Some(path);
             }
         }
+    } else {
+        log_app(app, "WARN", "Could not resolve Tauri resource_dir()");
     }
 
     if let Some(server_dir) = find_dev_server_dir() {
-        let local_rel = server_dir
-            .join("_build")
-            .join("prod")
-            .join("rel")
-            .join("beampop")
-            .join("bin")
-            .join(bin_name);
+        let local_rel = normalize_path(
+            &server_dir
+                .join("_build")
+                .join("prod")
+                .join("rel")
+                .join("beampop")
+                .join("bin")
+                .join(bin_name),
+        );
         if local_rel.is_file() {
+            log_app(
+                app,
+                "INFO",
+                format!("Found local release binary: {}", local_rel.display()),
+            );
             return Some(local_rel);
         }
     }
@@ -835,7 +1028,7 @@ fn find_dev_server_dir() -> Option<PathBuf> {
 
     for path in candidates {
         if path.join("mix.exs").exists() {
-            return Some(path);
+            return Some(normalize_path(&path));
         }
     }
 
@@ -843,7 +1036,7 @@ fn find_dev_server_dir() -> Option<PathBuf> {
         for ancestor in exe.ancestors().take(7) {
             let candidate = ancestor.join("server");
             if candidate.join("mix.exs").exists() {
-                return Some(candidate);
+                return Some(normalize_path(&candidate));
             }
         }
     }
@@ -851,42 +1044,87 @@ fn find_dev_server_dir() -> Option<PathBuf> {
     None
 }
 
-fn spawn_release(bin: &Path, log_dir: &Path) -> std::io::Result<Child> {
+fn attach_output_loggers(app: &AppHandle, child: &mut Child) {
+    if let Some(stdout) = child.stdout.take() {
+        let app_clone = app.clone();
+        std::thread::spawn(move || {
+            let reader = BufReader::new(stdout);
+            for line in reader.lines().map_while(Result::ok) {
+                if !line.trim().is_empty() {
+                    log_app(&app_clone, "SERVER", line);
+                }
+            }
+            log_app(&app_clone, "WARN", "Elixir server stdout stream closed");
+        });
+    }
+
+    if let Some(stderr) = child.stderr.take() {
+        let app_clone = app.clone();
+        std::thread::spawn(move || {
+            let reader = BufReader::new(stderr);
+            for line in reader.lines().map_while(Result::ok) {
+                if !line.trim().is_empty() {
+                    log_app(&app_clone, "ERROR", format!("server stderr: {line}"));
+                }
+            }
+        });
+    }
+}
+
+fn spawn_release(bin: &Path, log_dir: &Path, tmp_dir: &Path) -> std::io::Result<Child> {
+    let bin = normalize_path(bin);
+    let release_root = bin
+        .parent()
+        .and_then(|p| p.parent())
+        .map(normalize_path)
+        .unwrap_or_else(|| normalize_path(log_dir));
+
     #[cfg(target_os = "windows")]
     {
-        Command::new("cmd")
-            .args(["/C", &bin.to_string_lossy(), "start"])
+        // On Windows, invoke the .bat directly (Rust's std::process::Command safely quotes
+        // .bat/.cmd arguments via cmd.exe) and disable Erlang distribution (`epmd`) so
+        // firewalls/permissions never block local startup.
+        Command::new(&bin)
+            .arg("start")
+            .current_dir(&release_root)
             .env("BEAMPOP_LOG_DIR", log_dir)
+            .env("RELEASE_DISTRIBUTION", "none")
+            .env("RELEASE_TMP", tmp_dir)
             .creation_flags(CREATE_NO_WINDOW)
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .spawn()
     }
 
     #[cfg(not(target_os = "windows"))]
     {
-        Command::new(bin)
+        Command::new(&bin)
             .arg("start")
+            .current_dir(&release_root)
             .env("BEAMPOP_LOG_DIR", log_dir)
+            .env("RELEASE_DISTRIBUTION", "none")
+            .env("RELEASE_TMP", tmp_dir)
             .stdin(Stdio::null())
-            .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .spawn()
     }
 }
 
 fn spawn_dev_mix(server_dir: &Path, log_dir: &Path) -> std::io::Result<Child> {
+    let server_dir = normalize_path(server_dir);
+
     #[cfg(target_os = "windows")]
     {
         Command::new("cmd")
             .args(["/C", "mix", "run", "--no-halt"])
-            .current_dir(server_dir)
+            .current_dir(&server_dir)
             .env("BEAMPOP_LOG_DIR", log_dir)
             .creation_flags(CREATE_NO_WINDOW)
             .stdin(Stdio::null())
-            .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .spawn()
     }
 
@@ -894,54 +1132,107 @@ fn spawn_dev_mix(server_dir: &Path, log_dir: &Path) -> std::io::Result<Child> {
     {
         Command::new("mix")
             .args(["run", "--no-halt"])
-            .current_dir(server_dir)
+            .current_dir(&server_dir)
             .env("BEAMPOP_LOG_DIR", log_dir)
             .stdin(Stdio::null())
-            .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .spawn()
     }
 }
 
 fn start_elixir_server(app: &AppHandle) -> Option<ManagedServer> {
     let log_dir = resolve_log_dir(app);
+    let tmp_dir = resolve_release_tmp_dir(app);
     let _ = std::fs::create_dir_all(&log_dir);
+    let _ = std::fs::create_dir_all(&tmp_dir);
+
+    log_app(
+        app,
+        "INFO",
+        format!(
+            "Starting server (os={}, arch={}, log_dir={}, release_tmp={})",
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            log_dir.display(),
+            tmp_dir.display()
+        ),
+    );
 
     if let Some(bin) = find_bundled_release_bin(app) {
-        match spawn_release(&bin, &log_dir) {
-            Ok(child) => {
-                eprintln!("[BeamPop] Started bundled Elixir release: {}", bin.display());
+        log_app(
+            app,
+            "INFO",
+            format!("Launching bundled Elixir release: {} start", bin.display()),
+        );
+        match spawn_release(&bin, &log_dir, &tmp_dir) {
+            Ok(mut child) => {
+                log_app(
+                    app,
+                    "INFO",
+                    format!("Spawned Elixir release process (pid={})", child.id()),
+                );
+                attach_output_loggers(app, &mut child);
                 return Some(ManagedServer {
                     child,
                     release_bin: Some(bin),
                 });
             }
             Err(err) => {
-                eprintln!(
-                    "[BeamPop] Failed to start release binary ({}): {err}",
-                    bin.display()
+                log_app(
+                    app,
+                    "ERROR",
+                    format!(
+                        "Failed to launch release binary ({}): {err}",
+                        bin.display()
+                    ),
                 );
             }
         }
+    } else {
+        log_app(
+            app,
+            "WARN",
+            "No bundled Elixir release found; trying development `mix run --no-halt` fallback",
+        );
     }
 
-    let server_dir = find_dev_server_dir()?;
-    match spawn_dev_mix(&server_dir, &log_dir) {
-        Ok(child) => {
-            eprintln!(
-                "[BeamPop] Started Elixir server via `mix run --no-halt` in {}",
-                server_dir.display()
-            );
-            Some(ManagedServer {
-                child,
-                release_bin: None,
-            })
+    if let Some(server_dir) = find_dev_server_dir() {
+        log_app(
+            app,
+            "INFO",
+            format!("Launching `mix run --no-halt` in {}", server_dir.display()),
+        );
+        match spawn_dev_mix(&server_dir, &log_dir) {
+            Ok(mut child) => {
+                log_app(
+                    app,
+                    "INFO",
+                    format!("Spawned dev mix process (pid={})", child.id()),
+                );
+                attach_output_loggers(app, &mut child);
+                return Some(ManagedServer {
+                    child,
+                    release_bin: None,
+                });
+            }
+            Err(err) => {
+                log_app(
+                    app,
+                    "ERROR",
+                    format!("Failed to start Elixir server via mix: {err}"),
+                );
+            }
         }
-        Err(err) => {
-            eprintln!("[BeamPop] Failed to start Elixir server: {err}");
-            None
-        }
+    } else {
+        log_app(
+            app,
+            "ERROR",
+            "Could not locate bundled Elixir release or local server/mix.exs",
+        );
     }
+
+    None
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -949,15 +1240,31 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(ServerState::new())
+        .manage(AppLogState::new())
         .invoke_handler(tauri::generate_handler![
             set_click_through,
             export_logs_csv,
             open_log_dir,
             list_monitors,
-            set_monitor
+            set_monitor,
+            get_app_logs,
+            clear_app_logs,
+            restart_server
         ])
         .setup(|app| {
             let handle = app.handle();
+            let log_file = resolve_log_dir(handle).join("app-runtime.log");
+            app.state::<AppLogState>().set_log_file(log_file.clone());
+            log_app(
+                handle,
+                "INFO",
+                format!(
+                    "BeamPop v{} starting (runtime log: {})",
+                    env!("CARGO_PKG_VERSION"),
+                    log_file.display()
+                ),
+            );
+
             configure_overlay_window(handle)?;
             register_global_shortcuts(handle);
             setup_menus_and_tray(handle)?;
@@ -973,6 +1280,7 @@ pub fn run() {
 
     app.run(|app_handle, event| match event {
         RunEvent::ExitRequested { .. } | RunEvent::Exit => {
+            log_app(app_handle, "INFO", "BeamPop exiting; stopping Elixir server");
             app_handle.state::<ServerState>().stop();
         }
         _ => {}
