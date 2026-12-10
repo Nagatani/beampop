@@ -19,6 +19,8 @@ use std::os::windows::process::CommandExt;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const MAX_APP_LOG_LINES: usize = 600;
+const DEFAULT_SERVER_PORT: u16 = 4000;
+const MAX_PORT_ATTEMPTS: u16 = 100;
 
 const TRAY_ID: &str = "main-tray";
 const MENU_OPEN_SETTINGS: &str = "menu_open_settings";
@@ -149,21 +151,40 @@ struct ManagedServer {
     release_bin: Option<PathBuf>,
 }
 
-struct ServerState(Mutex<Option<ManagedServer>>);
+struct ServerState {
+    server: Mutex<Option<ManagedServer>>,
+    port: Mutex<u16>,
+}
 
 impl ServerState {
     fn new() -> Self {
-        Self(Mutex::new(None))
+        Self {
+            server: Mutex::new(None),
+            port: Mutex::new(DEFAULT_SERVER_PORT),
+        }
     }
 
     fn set(&self, server: ManagedServer) {
-        if let Ok(mut guard) = self.0.lock() {
+        if let Ok(mut guard) = self.server.lock() {
             *guard = Some(server);
         }
     }
 
+    fn set_port(&self, port: u16) {
+        if let Ok(mut guard) = self.port.lock() {
+            *guard = port;
+        }
+    }
+
+    fn get_port(&self) -> u16 {
+        self.port
+            .lock()
+            .map(|g| *g)
+            .unwrap_or(DEFAULT_SERVER_PORT)
+    }
+
     fn stop(&self) {
-        if let Ok(mut guard) = self.0.lock() {
+        if let Ok(mut guard) = self.server.lock() {
             if let Some(mut server) = guard.take() {
                 if let Some(ref bin) = server.release_bin {
                     let _ = run_release_stop(bin);
@@ -186,6 +207,21 @@ impl ServerState {
             }
         }
     }
+}
+
+fn find_available_port(start_port: u16) -> u16 {
+    let end_port = start_port.saturating_add(MAX_PORT_ATTEMPTS - 1);
+    for candidate in start_port..=end_port {
+        let loop_ok = std::net::TcpListener::bind(("127.0.0.1", candidate)).is_ok();
+        if !loop_ok {
+            continue;
+        }
+        let any_ok = std::net::TcpListener::bind(("0.0.0.0", candidate)).is_ok();
+        if any_ok {
+            return candidate;
+        }
+    }
+    start_port
 }
 
 // ============================================================================
@@ -746,6 +782,11 @@ fn set_monitor(
 }
 
 #[tauri::command]
+fn get_server_port(app: AppHandle) -> u16 {
+    app.state::<ServerState>().get_port()
+}
+
+#[tauri::command]
 fn get_app_logs(app: AppHandle) -> AppLogPayload {
     let state = app.state::<AppLogState>();
     AppLogPayload {
@@ -1071,13 +1112,14 @@ fn attach_output_loggers(app: &AppHandle, child: &mut Child) {
     }
 }
 
-fn spawn_release(bin: &Path, log_dir: &Path, tmp_dir: &Path) -> std::io::Result<Child> {
+fn spawn_release(bin: &Path, log_dir: &Path, tmp_dir: &Path, port: u16) -> std::io::Result<Child> {
     let bin = normalize_path(bin);
     let release_root = bin
         .parent()
         .and_then(|p| p.parent())
         .map(normalize_path)
         .unwrap_or_else(|| normalize_path(log_dir));
+    let port_str = port.to_string();
 
     #[cfg(target_os = "windows")]
     {
@@ -1087,6 +1129,7 @@ fn spawn_release(bin: &Path, log_dir: &Path, tmp_dir: &Path) -> std::io::Result<
         Command::new(&bin)
             .arg("start")
             .current_dir(&release_root)
+            .env("BEAMPOP_PORT", &port_str)
             .env("BEAMPOP_LOG_DIR", log_dir)
             .env("RELEASE_DISTRIBUTION", "none")
             .env("RELEASE_TMP", tmp_dir)
@@ -1102,6 +1145,7 @@ fn spawn_release(bin: &Path, log_dir: &Path, tmp_dir: &Path) -> std::io::Result<
         Command::new(&bin)
             .arg("start")
             .current_dir(&release_root)
+            .env("BEAMPOP_PORT", &port_str)
             .env("BEAMPOP_LOG_DIR", log_dir)
             .env("RELEASE_DISTRIBUTION", "none")
             .env("RELEASE_TMP", tmp_dir)
@@ -1112,14 +1156,16 @@ fn spawn_release(bin: &Path, log_dir: &Path, tmp_dir: &Path) -> std::io::Result<
     }
 }
 
-fn spawn_dev_mix(server_dir: &Path, log_dir: &Path) -> std::io::Result<Child> {
+fn spawn_dev_mix(server_dir: &Path, log_dir: &Path, port: u16) -> std::io::Result<Child> {
     let server_dir = normalize_path(server_dir);
+    let port_str = port.to_string();
 
     #[cfg(target_os = "windows")]
     {
         Command::new("cmd")
             .args(["/C", "mix", "run", "--no-halt"])
             .current_dir(&server_dir)
+            .env("BEAMPOP_PORT", &port_str)
             .env("BEAMPOP_LOG_DIR", log_dir)
             .creation_flags(CREATE_NO_WINDOW)
             .stdin(Stdio::null())
@@ -1133,6 +1179,7 @@ fn spawn_dev_mix(server_dir: &Path, log_dir: &Path) -> std::io::Result<Child> {
         Command::new("mix")
             .args(["run", "--no-halt"])
             .current_dir(&server_dir)
+            .env("BEAMPOP_PORT", &port_str)
             .env("BEAMPOP_LOG_DIR", log_dir)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -1147,13 +1194,33 @@ fn start_elixir_server(app: &AppHandle) -> Option<ManagedServer> {
     let _ = std::fs::create_dir_all(&log_dir);
     let _ = std::fs::create_dir_all(&tmp_dir);
 
+    let preferred_port = std::env::var("BEAMPOP_PORT")
+        .ok()
+        .and_then(|v| v.parse::<u16>().ok())
+        .filter(|&p| p > 0)
+        .unwrap_or(DEFAULT_SERVER_PORT);
+    let selected_port = find_available_port(preferred_port);
+    app.state::<ServerState>().set_port(selected_port);
+    let _ = app.emit("server-port-changed", selected_port);
+
+    if selected_port != preferred_port {
+        log_app(
+            app,
+            "WARN",
+            format!(
+                "Port {preferred_port} is already in use; automatically switched to port {selected_port}"
+            ),
+        );
+    }
+
     log_app(
         app,
         "INFO",
         format!(
-            "Starting server (os={}, arch={}, log_dir={}, release_tmp={})",
+            "Starting server (os={}, arch={}, port={}, log_dir={}, release_tmp={})",
             std::env::consts::OS,
             std::env::consts::ARCH,
+            selected_port,
             log_dir.display(),
             tmp_dir.display()
         ),
@@ -1165,12 +1232,16 @@ fn start_elixir_server(app: &AppHandle) -> Option<ManagedServer> {
             "INFO",
             format!("Launching bundled Elixir release: {} start", bin.display()),
         );
-        match spawn_release(&bin, &log_dir, &tmp_dir) {
+        match spawn_release(&bin, &log_dir, &tmp_dir, selected_port) {
             Ok(mut child) => {
                 log_app(
                     app,
                     "INFO",
-                    format!("Spawned Elixir release process (pid={})", child.id()),
+                    format!(
+                        "Spawned Elixir release process (pid={}, port={})",
+                        child.id(),
+                        selected_port
+                    ),
                 );
                 attach_output_loggers(app, &mut child);
                 return Some(ManagedServer {
@@ -1203,12 +1274,16 @@ fn start_elixir_server(app: &AppHandle) -> Option<ManagedServer> {
             "INFO",
             format!("Launching `mix run --no-halt` in {}", server_dir.display()),
         );
-        match spawn_dev_mix(&server_dir, &log_dir) {
+        match spawn_dev_mix(&server_dir, &log_dir, selected_port) {
             Ok(mut child) => {
                 log_app(
                     app,
                     "INFO",
-                    format!("Spawned dev mix process (pid={})", child.id()),
+                    format!(
+                        "Spawned dev mix process (pid={}, port={})",
+                        child.id(),
+                        selected_port
+                    ),
                 );
                 attach_output_loggers(app, &mut child);
                 return Some(ManagedServer {
@@ -1247,6 +1322,7 @@ pub fn run() {
             open_log_dir,
             list_monitors,
             set_monitor,
+            get_server_port,
             get_app_logs,
             clear_app_logs,
             restart_server
