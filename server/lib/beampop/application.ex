@@ -6,7 +6,22 @@ defmodule Beampop.Application do
 
   @impl true
   def start(_type, _args) do
-    port = Beampop.port()
+    preferred = Beampop.preferred_port()
+
+    port =
+      case Beampop.find_available_port(preferred) do
+        {:ok, selected} ->
+          if selected != preferred do
+            Logger.warning("Port #{preferred} is already in use; falling back to port #{selected}")
+          end
+
+          selected
+
+        {:error, _} ->
+          preferred
+      end
+
+    Application.put_env(:beampop, :active_port, port)
     ip = Beampop.IpResolver.lan_ip()
 
     children = [

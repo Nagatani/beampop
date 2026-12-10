@@ -122,4 +122,16 @@ defmodule BeampopTest do
     assert del_conn.status == 200
     assert RoomServer.get_logs().logs == []
   end
+
+  test "find_available_port skips ports that are already in use" do
+    {:ok, sock} = :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false, reuseaddr: false])
+    {:ok, busy_port} = :inet.port(sock)
+
+    try do
+      {:ok, fallback_port} = Beampop.find_available_port(busy_port, 20)
+      assert fallback_port > busy_port
+    after
+      :gen_tcp.close(sock)
+    end
+  end
 end
