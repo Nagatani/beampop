@@ -1,5 +1,6 @@
 (() => {
-  const DEFAULT_API_BASE = "http://127.0.0.1:4000";
+  let activePort = 4000;
+  let apiBase = "http://127.0.0.1:4000";
   const MAX_ACTIVE_REACTIONS = 120;
   const STORAGE_KEY = "beampop.config.v1";
   const HUD_STORAGE_KEY = "beampop.hud.v1";
@@ -1031,7 +1032,7 @@
   }
 
   async function syncConfigToServer(cfg) {
-    const res = await fetch(`${DEFAULT_API_BASE}/api/config`, {
+    const res = await fetch(`${apiBase}/api/config`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(cfg)
@@ -1315,7 +1316,7 @@
 
   async function fetchLogs() {
     try {
-      const res = await fetch(`${DEFAULT_API_BASE}/api/logs`, { cache: "no-store" });
+      const res = await fetch(`${apiBase}/api/logs`, { cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
       if (Array.isArray(data.logs)) {
@@ -1332,7 +1333,7 @@
 
   async function downloadLogsCsv() {
     try {
-      const res = await fetch(`${DEFAULT_API_BASE}/api/logs/csv`, { cache: "no-store" });
+      const res = await fetch(`${apiBase}/api/logs/csv`, { cache: "no-store" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const csvText = await res.text();
       const disp = res.headers.get("content-disposition") || "";
@@ -1380,7 +1381,7 @@
 
   async function clearSessionLogs() {
     try {
-      const res = await fetch(`${DEFAULT_API_BASE}/api/logs`, { method: "DELETE" });
+      const res = await fetch(`${apiBase}/api/logs`, { method: "DELETE" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       sessionLogs = [];
       renderLogList();
@@ -1443,13 +1444,32 @@
     }
   }
 
+  function applyServerPort(port) {
+    if (!Number.isInteger(port) || port <= 0 || port > 65535) return;
+    activePort = port;
+    apiBase = `http://127.0.0.1:${port}`;
+    wsUrl = `ws://127.0.0.1:${port}/ws/host`;
+    updateSystemStatusBadge();
+  }
+
+  async function syncServerPort() {
+    const invoke = window.__TAURI__?.core?.invoke;
+    if (typeof invoke !== "function") return;
+    try {
+      const port = await invoke("get_server_port");
+      applyServerPort(port);
+    } catch (_err) {
+      // Fallback to default port
+    }
+  }
+
   function updateSystemStatusBadge() {
     if (systemServerStatusEl) {
       if (serverOnline) {
-        systemServerStatusEl.textContent = "サーバー状態: 稼働中 (127.0.0.1:4000)";
+        systemServerStatusEl.textContent = `サーバー状態: 稼働中 (127.0.0.1:${activePort})`;
         systemServerStatusEl.className = "system-status-pill ok";
       } else {
-        systemServerStatusEl.textContent = "サーバー状態: 未接続（起動待ち／エラー）";
+        systemServerStatusEl.textContent = `サーバー状態: 未接続 (127.0.0.1:${activePort})`;
         systemServerStatusEl.className = "system-status-pill err";
       }
     }
@@ -1543,6 +1563,7 @@
     }
     await fetchAppLogs();
     setTimeout(async () => {
+      await syncServerPort();
       const ok = await fetchServerInfo();
       if (ok && (!ws || ws.readyState > WebSocket.OPEN)) {
         connectWebSocket();
@@ -1683,7 +1704,7 @@
 
   async function fetchServerInfo() {
     try {
-      const res = await fetch(`${DEFAULT_API_BASE}/api/info`, { cache: "no-store" });
+      const res = await fetch(`${apiBase}/api/info`, { cache: "no-store" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const info = await res.json();
       if (info.url) renderQr(info.url);
@@ -1792,6 +1813,18 @@
       tauriEvent.listen("open-settings", () => setSettingsOpen(true, "settings"));
       tauriEvent.listen("open-logs", () => setSettingsOpen(true, "logs"));
       tauriEvent.listen("open-system-logs", () => setSettingsOpen(true, "system"));
+      tauriEvent.listen("server-port-changed", (event) => {
+        const port = event?.payload;
+        if (Number.isInteger(port) && port !== activePort) {
+          applyServerPort(port);
+          if (ws) {
+            try { ws.close(); } catch (_err) {}
+          }
+          fetchServerInfo().then((ok) => {
+            if (ok) connectWebSocket();
+          });
+        }
+      });
       tauriEvent.listen("app-log", (event) => {
         const line = event?.payload;
         if (typeof line === "string") {
@@ -1860,6 +1893,7 @@
     renderDisplaySettingsControls();
     setupShortcuts();
     setupSettingsControls();
+    await syncServerPort();
 
     const savedMonitorId = localStorage.getItem(MONITOR_STORAGE_KEY);
     if (savedMonitorId) {
