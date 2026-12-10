@@ -25,6 +25,7 @@ defmodule Beampop.Application do
     ip = Beampop.IpResolver.lan_ip()
 
     children = [
+      Beampop.ParentWatchdog,
       Beampop.RoomServer,
       {Bandit, plug: Beampop.Router, ip: {0, 0, 0, 0}, port: port}
     ]
