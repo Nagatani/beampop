@@ -15,6 +15,19 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut,
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 
+#[cfg(unix)]
+use std::os::unix::process::CommandExt as UnixCommandExt;
+
+#[cfg(unix)]
+extern "C" {
+    fn kill(pid: i32, sig: i32) -> i32;
+}
+
+#[cfg(unix)]
+const SIGTERM: i32 = 15;
+#[cfg(unix)]
+const SIGKILL: i32 = 9;
+
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -148,12 +161,19 @@ fn normalize_path(path: &Path) -> PathBuf {
 
 struct ManagedServer {
     child: Child,
+    #[allow(dead_code)]
     release_bin: Option<PathBuf>,
 }
 
 struct ServerState {
     server: Mutex<Option<ManagedServer>>,
     port: Mutex<u16>,
+}
+
+impl Drop for ServerState {
+    fn drop(&mut self) {
+        self.stop();
+    }
 }
 
 impl ServerState {
@@ -186,27 +206,52 @@ impl ServerState {
     fn stop(&self) {
         if let Ok(mut guard) = self.server.lock() {
             if let Some(mut server) = guard.take() {
-                if let Some(ref bin) = server.release_bin {
-                    let _ = run_release_stop(bin);
-                }
-
-                #[cfg(target_os = "windows")]
-                {
-                    let pid = server.child.id();
-                    let _ = Command::new("taskkill")
-                        .args(["/F", "/T", "/PID", &pid.to_string()])
-                        .creation_flags(CREATE_NO_WINDOW)
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .status();
-                }
-
-                let _ = server.child.kill();
-                let _ = server.child.wait();
+                terminate_server_process(&mut server.child);
             }
         }
     }
+}
+
+fn terminate_server_process(child: &mut Child) {
+    let pid = child.id();
+
+    #[cfg(unix)]
+    {
+        let pgid = pid as i32;
+        if pgid > 1 {
+            // Send SIGTERM to the entire process group (beampop shell + erlexec + beam.smp)
+            unsafe {
+                kill(-pgid, SIGTERM);
+            }
+
+            // Wait briefly for graceful BEAM shutdown
+            for _ in 0..30 {
+                if let Ok(Some(_)) = child.try_wait() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+
+            // Force-kill any remaining descendants in the process group
+            unsafe {
+                kill(-pgid, SIGKILL);
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let _ = Command::new("taskkill")
+            .args(["/F", "/T", "/PID", &pid.to_string()])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 fn find_available_port(start_port: u16) -> u16 {
@@ -889,35 +934,6 @@ fn open_log_dir(app: AppHandle) -> Result<String, String> {
 // Elixir Server Lifecycle & Window Setup
 // ============================================================================
 
-fn run_release_stop(bin: &Path) -> std::io::Result<()> {
-    let bin = normalize_path(bin);
-
-    #[cfg(target_os = "windows")]
-    {
-        Command::new(&bin)
-            .arg("stop")
-            .env("RELEASE_DISTRIBUTION", "none")
-            .creation_flags(CREATE_NO_WINDOW)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()?;
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        Command::new(&bin)
-            .arg("stop")
-            .env("RELEASE_DISTRIBUTION", "none")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()?;
-    }
-
-    Ok(())
-}
-
 fn configure_overlay_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let window = app
         .get_webview_window("main")
@@ -1120,6 +1136,7 @@ fn spawn_release(bin: &Path, log_dir: &Path, tmp_dir: &Path, port: u16) -> std::
         .map(normalize_path)
         .unwrap_or_else(|| normalize_path(log_dir));
     let port_str = port.to_string();
+    let parent_pid = std::process::id().to_string();
 
     #[cfg(target_os = "windows")]
     {
@@ -1130,6 +1147,7 @@ fn spawn_release(bin: &Path, log_dir: &Path, tmp_dir: &Path, port: u16) -> std::
             .arg("start")
             .current_dir(&release_root)
             .env("BEAMPOP_PORT", &port_str)
+            .env("BEAMPOP_PARENT_PID", &parent_pid)
             .env("BEAMPOP_LOG_DIR", log_dir)
             .env("RELEASE_DISTRIBUTION", "none")
             .env("RELEASE_TMP", tmp_dir)
@@ -1142,23 +1160,33 @@ fn spawn_release(bin: &Path, log_dir: &Path, tmp_dir: &Path, port: u16) -> std::
 
     #[cfg(not(target_os = "windows"))]
     {
-        Command::new(&bin)
-            .arg("start")
+        let mut cmd = Command::new(&bin);
+        cmd.arg("start")
             .current_dir(&release_root)
             .env("BEAMPOP_PORT", &port_str)
+            .env("BEAMPOP_PARENT_PID", &parent_pid)
             .env("BEAMPOP_LOG_DIR", log_dir)
             .env("RELEASE_DISTRIBUTION", "none")
             .env("RELEASE_TMP", tmp_dir)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
+            .stderr(Stdio::piped());
+
+        #[cfg(unix)]
+        {
+            // Place the release shell and all BEAM descendants in their own process group
+            // so shutdown cleanly signals the whole group at once.
+            cmd.process_group(0);
+        }
+
+        cmd.spawn()
     }
 }
 
 fn spawn_dev_mix(server_dir: &Path, log_dir: &Path, port: u16) -> std::io::Result<Child> {
     let server_dir = normalize_path(server_dir);
     let port_str = port.to_string();
+    let parent_pid = std::process::id().to_string();
 
     #[cfg(target_os = "windows")]
     {
@@ -1166,6 +1194,7 @@ fn spawn_dev_mix(server_dir: &Path, log_dir: &Path, port: u16) -> std::io::Resul
             .args(["/C", "mix", "run", "--no-halt"])
             .current_dir(&server_dir)
             .env("BEAMPOP_PORT", &port_str)
+            .env("BEAMPOP_PARENT_PID", &parent_pid)
             .env("BEAMPOP_LOG_DIR", log_dir)
             .creation_flags(CREATE_NO_WINDOW)
             .stdin(Stdio::null())
@@ -1176,15 +1205,22 @@ fn spawn_dev_mix(server_dir: &Path, log_dir: &Path, port: u16) -> std::io::Resul
 
     #[cfg(not(target_os = "windows"))]
     {
-        Command::new("mix")
-            .args(["run", "--no-halt"])
+        let mut cmd = Command::new("mix");
+        cmd.args(["run", "--no-halt"])
             .current_dir(&server_dir)
             .env("BEAMPOP_PORT", &port_str)
+            .env("BEAMPOP_PARENT_PID", &parent_pid)
             .env("BEAMPOP_LOG_DIR", log_dir)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
+            .stderr(Stdio::piped());
+
+        #[cfg(unix)]
+        {
+            cmd.process_group(0);
+        }
+
+        cmd.spawn()
     }
 }
 
