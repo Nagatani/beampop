@@ -84,7 +84,7 @@ mix run --no-halt
 
 - ブラウザで `http://localhost:4000` を開くと学生用リアクション画面が表示されます。
 - `http://localhost:4000/api/info` で LAN IP・アクセス URL・接続人数 JSON を確認できます。
-- ポート変更: `BEAMPOP_PORT=4001 mix run --no-halt`（デフォルト `4000`）。
+- ポート変更: `BEAMPOP_PORT=4001 mix run --no-halt`（デフォルト `4000`。すでに使用中の場合は `4001`, `4002`... へ自動的にフォールバックして起動します）。
 
 ### 2. Tauri デスクトップアプリの開発起動
 
