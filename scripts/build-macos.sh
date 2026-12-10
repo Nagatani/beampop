@@ -12,14 +12,20 @@ echo "==> [1/3] Building Elixir production release (MIX_ENV=prod)..."
 cd "${SERVER_DIR}"
 MIX_ENV=prod mix deps.get --only prod
 MIX_ENV=prod mix release --overwrite
+# Prevent macOS Spotlight from indexing Erlang *.app metadata files under _build
+touch "${SERVER_DIR}/_build/.metadata_never_index"
 
 echo "==> [2/3] Copying Elixir release into Tauri bundle resources..."
 rm -rf "${RESOURCES_SERVER_DIR}"
 mkdir -p "${RESOURCES_SERVER_DIR}"
 cp -R "${SERVER_DIR}/_build/prod/rel/beampop/." "${RESOURCES_SERVER_DIR}/"
+# Prevent macOS Spotlight from indexing bundled Erlang *.app files (e.g. telemetry.app) inside BeamPop.app
+touch "${RESOURCES_SERVER_DIR}/.metadata_never_index"
 
 echo "==> [3/3] Building Tauri macOS bundle (.app / .dmg)..."
 cd "${DESKTOP_DIR}"
+mkdir -p "${DESKTOP_DIR}/src-tauri/target"
+touch "${DESKTOP_DIR}/src-tauri/target/.metadata_never_index"
 if [ ! -d "node_modules" ]; then
   npm install
 fi
