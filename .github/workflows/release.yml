@@ -95,31 +95,104 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout repository (full history for changelog)
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
       - name: Download macOS artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: beampop-macos-arm64
           path: release-artifacts/macos
 
       - name: Download Windows artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: beampop-windows-x64
           path: release-artifacts/windows
 
-      - name: Collect release assets & generate latest.json
+      - name: Collect release assets, generate changelog & latest.json
         env:
           TAG: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
         run: |
           mkdir -p release-upload
           python3 - <<'PY'
-          import datetime, glob, json, os, shutil
+          import datetime, glob, json, os, shutil, subprocess
 
           tag = os.environ["TAG"]
           repo = os.environ["REPO"]
           version = tag[1:] if tag.startswith("v") else tag
           base_url = f"https://github.com/{repo}/releases/download/{tag}"
+
+          def run_git(*args):
+              res = subprocess.run(["git", *args], capture_output=True, text=True, check=False)
+              return res.stdout.strip()
+
+          # Find previous v* tag by version order
+          all_tags = [t for t in run_git("tag", "-l", "v*", "--sort=-v:refname").splitlines() if t]
+          prev_tag = None
+          if tag in all_tags:
+              idx = all_tags.index(tag)
+              if idx + 1 < len(all_tags):
+                  prev_tag = all_tags[idx + 1]
+          elif all_tags:
+              prev_tag = all_tags[0]
+
+          log_range = f"{prev_tag}..{tag}" if prev_tag else tag
+          raw_commits = run_git("log", log_range, "--pretty=format:- %s (%h)", "--no-merges")
+          commit_lines = [
+              line for line in raw_commits.splitlines()
+              if line.strip() and not line.startswith(f"- Release {tag} ")
+          ]
+          changelog_md = "\n".join(commit_lines) if commit_lines else "- メンテナンス・ビルド更新"
+
+          compare_block = (
+              f"\n\n**Full Changelog**: https://github.com/{repo}/compare/{prev_tag}...{tag}"
+              if prev_tag
+              else ""
+          )
+
+          release_notes = "\n".join([
+              f"## 変更内容 ({tag})",
+              "",
+              changelog_md + compare_block,
+              "",
+              "---",
+              "",
+              "## ダウンロード",
+              "",
+              f"- **macOS (Apple Silicon):** `BeamPop_{version}_aarch64.dmg`",
+              f"- **Windows (64bit):** `BeamPop_{version}_x64-setup.exe`（推奨）または `BeamPop_{version}_x64_en-US.msi`",
+              "",
+              "---",
+              "",
+              "## 初回起動時にセキュリティ警告が表示された場合",
+              "",
+              "本アプリは現在コード署名を行っていないため、初回起動時に OS のセキュリティ警告が表示されることがあります。以下の手順で起動できます。",
+              "",
+              "### macOS の場合（Gatekeeper 警告）",
+              "「“BeamPop”は開発元を検証できないため開けません」または「壊れているため開けません」と表示された場合：",
+              "",
+              "1. `.dmg` を開き、`BeamPop.app` を **アプリケーション** フォルダへコピーします。",
+              "2. **ターミナル**を開き、以下のコマンドを実行して隔離属性を解除します：",
+              "   ```bash",
+              "   xattr -cr /Applications/BeamPop.app",
+              "   ```",
+              "3. その後、`アプリケーション` フォルダから `BeamPop.app` を通常通り開きます。",
+              "   - ※ macOS のバージョンによっては、一度開こうとした後に **「システム設定」→「プライバシーとセキュリティ」** 下部に表示される **「このまま開く」** ボタンからも起動できます。",
+              "",
+              "### Windows の場合（Microsoft Defender SmartScreen 警告）",
+              "「Windows によって PC が保護されました」と表示された場合：",
+              "",
+              "1. 警告画面内の **「詳細情報」** をクリックします。",
+              "2. 下部に表示される **「実行」** ボタンをクリックしてインストール・起動を進めます。",
+              "",
+          ])
+
+          with open("release-notes.md", "w", encoding="utf-8") as f:
+              f.write(release_notes)
 
           def copy_matches(pattern):
               copied = []
@@ -166,7 +239,7 @@ jobs:
           if platforms:
               manifest = {
                   "version": version,
-                  "notes": f"BeamPop {tag}",
+                  "notes": changelog_md,
                   "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                   "platforms": platforms,
               }
@@ -185,10 +258,11 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           if gh release view "${TAG}" --repo "${REPO}" >/dev/null 2>&1; then
+            gh release edit "${TAG}" --repo "${REPO}" --title "BeamPop ${TAG}" --notes-file release-notes.md
             gh release upload "${TAG}" release-upload/* --repo "${REPO}" --clobber
           else
             gh release create "${TAG}" release-upload/* \
               --repo "${REPO}" \
               --title "BeamPop ${TAG}" \
-              --generate-notes
+              --notes-file release-notes.md
           fi
