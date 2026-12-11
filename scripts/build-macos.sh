@@ -29,7 +29,12 @@ touch "${DESKTOP_DIR}/src-tauri/target/.metadata_never_index"
 if [ ! -d "node_modules" ]; then
   npm install
 fi
-npm run build
+if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+  echo "==> Signing key detected: building with updater artifacts (.app.tar.gz + .sig)..."
+  npm run build -- --config src-tauri/tauri.updater.conf.json
+else
+  npm run build
+fi
 
 echo ""
 echo "==> Build complete!"

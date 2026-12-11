@@ -11,6 +11,7 @@ use tauri::menu::{CheckMenuItem, Menu, MenuBuilder, MenuItem, Submenu, SubmenuBu
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewWindow};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use tauri_plugin_updater::UpdaterExt;
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
@@ -39,6 +40,7 @@ const TRAY_ID: &str = "main-tray";
 const MENU_OPEN_SETTINGS: &str = "menu_open_settings";
 const MENU_OPEN_LOGS: &str = "menu_open_logs";
 const MENU_OPEN_SYSTEM_LOGS: &str = "menu_open_system_logs";
+const MENU_CHECK_UPDATE: &str = "menu_check_update";
 const MENU_TOGGLE_HUD: &str = "menu_toggle_hud";
 const MENU_REFRESH_MONITORS: &str = "menu_refresh_monitors";
 const MENU_QUIT: &str = "menu_quit";
@@ -62,6 +64,22 @@ struct MonitorInfo {
 struct AppLogPayload {
     lines: Vec<String>,
     log_file: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct UpdateCheckResult {
+    current_version: String,
+    configured: bool,
+    available: bool,
+    version: Option<String>,
+    body: Option<String>,
+    pub_date: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct UpdateProgressPayload {
+    downloaded: u64,
+    total: Option<u64>,
 }
 
 struct AppLogState {
@@ -620,6 +638,13 @@ fn build_tray_menu(app: &AppHandle, monitors: &[MonitorInfo]) -> tauri::Result<M
         true,
         None::<&str>,
     )?;
+    let update_item = MenuItem::with_id(
+        app,
+        MENU_CHECK_UPDATE,
+        "アップデートを確認...",
+        true,
+        None::<&str>,
+    )?;
     let hud_item = MenuItem::with_id(
         app,
         MENU_TOGGLE_HUD,
@@ -640,6 +665,7 @@ fn build_tray_menu(app: &AppHandle, monitors: &[MonitorInfo]) -> tauri::Result<M
         .item(&settings_item)
         .item(&logs_item)
         .item(&sys_logs_item)
+        .item(&update_item)
         .item(&hud_item)
         .separator()
         .item(&display_sub)
@@ -674,12 +700,20 @@ fn build_macos_app_menu(
         true,
         None::<&str>,
     )?;
+    let update_item = MenuItem::with_id(
+        app,
+        MENU_CHECK_UPDATE,
+        "アップデートを確認...",
+        true,
+        None::<&str>,
+    )?;
     let quit_item = MenuItem::with_id(app, MENU_QUIT, "BeamPop を終了", true, Some("Cmd+Q"))?;
 
     let app_sub = SubmenuBuilder::new(app, "BeamPop")
         .item(&settings_item)
         .item(&logs_item)
         .item(&sys_logs_item)
+        .item(&update_item)
         .separator()
         .item(&quit_item)
         .build()?;
@@ -735,6 +769,9 @@ fn handle_menu_event(app: &AppHandle, menu_id: &str) {
         }
         MENU_OPEN_SYSTEM_LOGS => {
             let _ = app.emit("open-system-logs", ());
+        }
+        MENU_CHECK_UPDATE => {
+            let _ = app.emit("check-update-requested", ());
         }
         MENU_TOGGLE_HUD => {
             let _ = app.emit("toggle-hud", ());
@@ -824,6 +861,120 @@ fn set_monitor(
     let moved = platform_monitors::set_monitor(&window, &target_id)?;
     refresh_all_menus(&app);
     Ok(moved)
+}
+
+#[tauri::command]
+fn get_app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+fn updater_pubkey_configured(app: &AppHandle) -> bool {
+    app.config()
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|v| v.get("pubkey"))
+        .and_then(|v| v.as_str())
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false)
+}
+
+#[tauri::command]
+async fn check_for_updates(app: AppHandle) -> Result<UpdateCheckResult, String> {
+    let current_version = env!("CARGO_PKG_VERSION").to_string();
+
+    if !updater_pubkey_configured(&app) {
+        return Ok(UpdateCheckResult {
+            current_version,
+            configured: false,
+            available: false,
+            version: None,
+            body: None,
+            pub_date: None,
+        });
+    }
+
+    let updater = app.updater().map_err(|err| err.to_string())?;
+    match updater.check().await {
+        Ok(Some(update)) => {
+            log_app(
+                &app,
+                "INFO",
+                format!("Update available: v{} -> v{}", current_version, update.version),
+            );
+            Ok(UpdateCheckResult {
+                current_version,
+                configured: true,
+                available: true,
+                version: Some(update.version),
+                body: update.body,
+                pub_date: update.date.map(|d| d.to_string()),
+            })
+        }
+        Ok(None) => Ok(UpdateCheckResult {
+            current_version,
+            configured: true,
+            available: false,
+            version: None,
+            body: None,
+            pub_date: None,
+        }),
+        Err(err) => {
+            log_app(&app, "WARN", format!("Update check failed: {err}"));
+            Err(err.to_string())
+        }
+    }
+}
+
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Result<(), String> {
+    if !updater_pubkey_configured(&app) {
+        return Err("アップデート用の公開鍵が設定されていません".to_string());
+    }
+
+    let updater = app.updater().map_err(|err| err.to_string())?;
+    let update = updater
+        .check()
+        .await
+        .map_err(|err| err.to_string())?
+        .ok_or_else(|| "利用可能なアップデートはありません".to_string())?;
+
+    log_app(
+        &app,
+        "INFO",
+        format!("Downloading and installing BeamPop v{}...", update.version),
+    );
+
+    let mut downloaded: u64 = 0;
+    let app_for_progress = app.clone();
+    let app_for_install = app.clone();
+
+    update
+        .download_and_install(
+            move |chunk_len, content_len| {
+                downloaded = downloaded.saturating_add(chunk_len as u64);
+                let _ = app_for_progress.emit(
+                    "update-progress",
+                    UpdateProgressPayload {
+                        downloaded,
+                        total: content_len,
+                    },
+                );
+            },
+            move || {
+                log_app(&app_for_install, "INFO", "Update downloaded; applying update...");
+                let _ = app_for_install.emit("update-installing", ());
+            },
+        )
+        .await
+        .map_err(|err| {
+            log_app(&app, "ERROR", format!("Update install failed: {err}"));
+            err.to_string()
+        })?;
+
+    log_app(&app, "INFO", "Update installed; stopping server and restarting BeamPop");
+    app.state::<ServerState>().stop();
+    app.restart();
 }
 
 #[tauri::command]
@@ -1350,6 +1501,7 @@ fn start_elixir_server(app: &AppHandle) -> Option<ManagedServer> {
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(ServerState::new())
         .manage(AppLogState::new())
         .invoke_handler(tauri::generate_handler![
@@ -1358,6 +1510,9 @@ pub fn run() {
             open_log_dir,
             list_monitors,
             set_monitor,
+            get_app_version,
+            check_for_updates,
+            install_update,
             get_server_port,
             get_app_logs,
             clear_app_logs,

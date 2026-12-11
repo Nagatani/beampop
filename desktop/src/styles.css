@@ -1199,6 +1199,80 @@ body {
   color: #bae6fd;
 }
 
+/* Software updater UI */
+.version-pill {
+  font-size: 0.76rem;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #bae6fd;
+  font-variant-numeric: tabular-nums;
+}
+
+.update-status-text {
+  font-size: 0.84rem;
+  color: #cbd5e1;
+}
+
+.update-status-text.available {
+  color: #4ade80;
+  font-weight: 700;
+}
+
+.update-status-text.error {
+  color: #fca5a5;
+}
+
+.update-progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.update-progress-wrap.hidden,
+.update-notes.hidden,
+.btn.hidden {
+  display: none;
+}
+
+.update-progress-track {
+  flex: 1;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  overflow: hidden;
+}
+
+.update-progress-bar {
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(90deg, #38bdf8, #818cf8);
+  transition: width 0.15s ease;
+}
+
+.update-progress-label {
+  font-size: 0.76rem;
+  color: #cbd5e1;
+  min-width: 44px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.update-notes {
+  font-size: 0.78rem;
+  color: #cbd5e1;
+  background: rgba(15, 23, 42, 0.75);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 10px;
+  padding: 10px 12px;
+  white-space: pre-wrap;
+  max-height: 120px;
+  overflow-y: auto;
+}
+
 .settings-footer {
   display: flex;
   align-items: center;

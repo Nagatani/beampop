@@ -229,6 +229,29 @@
             <div id="settings-log-file-path" class="hud-position-status">自動保存先: 取得中...</div>
           </div>
         </section>
+
+        <section id="update-section" class="settings-section">
+          <div class="section-head">
+            <h3>ソフトウェアアップデート（GitHub Releases）</h3>
+            <span id="app-version-label" class="version-pill">v0.1.0</span>
+          </div>
+          <div class="hud-settings-card">
+            <div class="hud-setting-row">
+              <span id="update-status-text" class="update-status-text">最新のアップデートを確認できます</span>
+              <div class="hud-position-controls">
+                <button type="button" id="check-update-btn" class="btn btn-secondary">アップデートを確認</button>
+                <button type="button" id="install-update-btn" class="btn btn-primary hidden">ダウンロードして再起動</button>
+              </div>
+            </div>
+            <div id="update-progress-wrap" class="update-progress-wrap hidden">
+              <div class="update-progress-track">
+                <div id="update-progress-bar" class="update-progress-bar"></div>
+              </div>
+              <span id="update-progress-label" class="update-progress-label">0%</span>
+            </div>
+            <div id="update-notes" class="update-notes hidden"></div>
+          </div>
+        </section>
       </div>
 
       <div id="logs-tab-body" class="settings-body logs-body hidden">

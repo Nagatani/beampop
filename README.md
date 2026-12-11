@@ -154,12 +154,41 @@ npm run dev
 
 ---
 
-### macOS から Windows 用 `.exe` をビルドしたい場合（GitHub Actions）
+### macOS から Windows 用 `.exe` をビルド・GitHub Releases 公開＆自動アップデート
 
-手元に Windows マシンがない場合は、同梱の [`.github/workflows/release.yml`](.github/workflows/release.yml) を使って GitHub Actions 上で macOS（`.dmg`）と Windows（`.exe` / `.msi`）を同時にビルドできます。
+同梱の [`.github/workflows/release.yml`](.github/workflows/release.yml) により、GitHub Actions 上で macOS（`.dmg`）と Windows（`.exe` / `.msi`）を自動ビルドし、**`v*` タグの push 時に GitHub Release を自動作成してアプリ内ソフトウェアアップデート用の `latest.json` も公開**できます。
 
-1. このリポジトリの `main` ブランチへ push するか、GitHub の **Actions** タブ → **Build BeamPop Installers** → **Run workflow** をクリック（または `git tag v0.1.0 && git push origin v0.1.0` を実行）します。
-2. 完了後、Artifacts から `beampop-macos-arm64` と `beampop-windows-x64` をダウンロードできます。
+#### 1. 初回のみ：アップデート署名鍵のセットアップ
+
+Tauri の自動アップデートは改ざん防止のために公開鍵・秘密鍵による署名を使用します。
+
+```bash
+cd desktop
+npx tauri signer generate -w ~/.tauri/beampop.key
+```
+
+1. 出力された **公開鍵（`.pub` の内容）** を [`desktop/src-tauri/tauri.conf.json`](desktop/src-tauri/tauri.conf.json) の `plugins.updater.pubkey` に貼り付けます。
+2. 出力された **秘密鍵（`~/.tauri/beampop.key` の中身全文）** と設定したパスワードを、GitHub リポジトリの **Settings → Secrets and variables → Actions** に登録します：
+   - `TAURI_SIGNING_PRIVATE_KEY`: 秘密鍵の内容
+   - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: パスワード（空なら不要）
+
+> 秘密鍵が未登録でも `main` ブランチ push 時の通常ビルド（`.dmg` / `.exe` / `.msi`）は問題なく完了します。
+
+#### 2. 新バージョンをリリースする手順
+
+リリースのバージョン更新・コミット・タグ作成・プッシュは [`scripts/release.sh`](scripts/release.sh) で一括実行できます：
+
+```bash
+# 事前確認（変更なし）
+./scripts/release.sh 0.2.0 --dry-run
+
+# バージョン更新 → コミット → タグ作成 → push（GitHub Actions が自動リリース）
+./scripts/release.sh 0.2.0
+```
+
+> プッシュせずにローカルでコミット＆タグ作成だけ行いたい場合は `--no-push` を付けて実行してください。
+
+タグが push されると、GitHub Actions が macOS / Windows インストーラーと署名ファイル・`latest.json` を自動ビルドして GitHub Release を公開します。既存ユーザーは BeamPop のメニュー（**「アップデートを確認...」**）または設定画面の **「ソフトウェアアップデート」** からワンクリックで最新版へ更新できます。
 
 ---
 

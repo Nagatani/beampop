@@ -85,6 +85,15 @@
   const systemClearBtn = document.getElementById("system-clear-btn");
   const systemMetaBarEl = document.getElementById("system-meta-bar");
   const systemLogListEl = document.getElementById("system-log-list");
+  const updateSectionEl = document.getElementById("update-section");
+  const appVersionLabelEl = document.getElementById("app-version-label");
+  const updateStatusTextEl = document.getElementById("update-status-text");
+  const checkUpdateBtn = document.getElementById("check-update-btn");
+  const installUpdateBtn = document.getElementById("install-update-btn");
+  const updateProgressWrapEl = document.getElementById("update-progress-wrap");
+  const updateProgressBarEl = document.getElementById("update-progress-bar");
+  const updateProgressLabelEl = document.getElementById("update-progress-label");
+  const updateNotesEl = document.getElementById("update-notes");
   const settingsDownloadCsvBtn = document.getElementById("settings-download-csv-btn");
   const settingsOpenLogDirBtn = document.getElementById("settings-open-log-dir-btn");
   const settingsViewLogsBtn = document.getElementById("settings-view-logs-btn");
@@ -1597,11 +1606,102 @@
     }
   }
 
+  async function loadAppVersion() {
+    const invoke = window.__TAURI__?.core?.invoke;
+    if (typeof invoke !== "function" || !appVersionLabelEl) return;
+    try {
+      const ver = await invoke("get_app_version");
+      if (ver) appVersionLabelEl.textContent = `v${ver}`;
+    } catch (_err) {
+      // Keep default label
+    }
+  }
+
+  function setUpdateStatus(text, tone = "") {
+    if (!updateStatusTextEl) return;
+    updateStatusTextEl.textContent = text;
+    updateStatusTextEl.className = tone ? `update-status-text ${tone}` : "update-status-text";
+  }
+
+  async function runUpdateCheck(silent = false) {
+    const invoke = window.__TAURI__?.core?.invoke;
+    if (typeof invoke !== "function") {
+      if (!silent) setUpdateStatus("アップデート機能はデスクトップアプリ内で利用できます");
+      return;
+    }
+
+    if (checkUpdateBtn) checkUpdateBtn.disabled = true;
+    if (!silent) setUpdateStatus("GitHub Releases を確認中...");
+    if (installUpdateBtn) installUpdateBtn.classList.add("hidden");
+    if (updateNotesEl) updateNotesEl.classList.add("hidden");
+
+    try {
+      const res = await invoke("check_for_updates");
+      if (res?.current_version && appVersionLabelEl) {
+        appVersionLabelEl.textContent = `v${res.current_version}`;
+      }
+
+      if (!res?.configured) {
+        if (!silent) {
+          setUpdateStatus("自動アップデートの署名公開鍵が未設定です（README の手順を参照）");
+        }
+        return;
+      }
+
+      if (res.available && res.version) {
+        setUpdateStatus(`新しいバージョン v${res.version} が利用可能です！`, "available");
+        if (installUpdateBtn) installUpdateBtn.classList.remove("hidden");
+        if (res.body && updateNotesEl) {
+          updateNotesEl.textContent = res.body;
+          updateNotesEl.classList.remove("hidden");
+        }
+      } else if (!silent) {
+        setUpdateStatus(`最新バージョン (v${res.current_version}) をお使いです`);
+      }
+    } catch (err) {
+      if (!silent) {
+        setUpdateStatus(`確認に失敗しました: ${err}`, "error");
+      }
+    } finally {
+      if (checkUpdateBtn) checkUpdateBtn.disabled = false;
+    }
+  }
+
+  async function runInstallUpdate() {
+    const invoke = window.__TAURI__?.core?.invoke;
+    if (typeof invoke !== "function") return;
+
+    if (checkUpdateBtn) checkUpdateBtn.disabled = true;
+    if (installUpdateBtn) installUpdateBtn.disabled = true;
+    if (updateProgressWrapEl) updateProgressWrapEl.classList.remove("hidden");
+    if (updateProgressBarEl) updateProgressBarEl.style.width = "0%";
+    if (updateProgressLabelEl) updateProgressLabelEl.textContent = "0%";
+    setUpdateStatus("アップデートをダウンロード中...");
+
+    try {
+      await invoke("install_update");
+    } catch (err) {
+      setUpdateStatus(`アップデート適用に失敗しました: ${err}`, "error");
+      if (checkUpdateBtn) checkUpdateBtn.disabled = false;
+      if (installUpdateBtn) installUpdateBtn.disabled = false;
+    }
+  }
+
+  function setupUpdateControls() {
+    if (checkUpdateBtn) {
+      checkUpdateBtn.addEventListener("click", () => runUpdateCheck(false));
+    }
+    if (installUpdateBtn) {
+      installUpdateBtn.addEventListener("click", () => runInstallUpdate());
+    }
+  }
+
   function setupSettingsControls() {
     setupHudControls();
     setupDisplayControls();
     setupLogControls();
     setupSystemLogControls();
+    setupUpdateControls();
     renderPresetChips();
 
     if (refreshMonitorsBtn) {
@@ -1813,6 +1913,29 @@
       tauriEvent.listen("open-settings", () => setSettingsOpen(true, "settings"));
       tauriEvent.listen("open-logs", () => setSettingsOpen(true, "logs"));
       tauriEvent.listen("open-system-logs", () => setSettingsOpen(true, "system"));
+      tauriEvent.listen("check-update-requested", async () => {
+        await setSettingsOpen(true, "settings");
+        updateSectionEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+        runUpdateCheck(false);
+      });
+      tauriEvent.listen("update-progress", (event) => {
+        const p = event?.payload;
+        if (!p) return;
+        if (updateProgressWrapEl) updateProgressWrapEl.classList.remove("hidden");
+        if (p.total && p.total > 0) {
+          const pct = Math.min(100, Math.round((p.downloaded / p.total) * 100));
+          if (updateProgressBarEl) updateProgressBarEl.style.width = `${pct}%`;
+          if (updateProgressLabelEl) updateProgressLabelEl.textContent = `${pct}%`;
+        } else if (updateProgressLabelEl) {
+          const mb = (p.downloaded / (1024 * 1024)).toFixed(1);
+          updateProgressLabelEl.textContent = `${mb}MB`;
+        }
+      });
+      tauriEvent.listen("update-installing", () => {
+        if (updateProgressBarEl) updateProgressBarEl.style.width = "100%";
+        if (updateProgressLabelEl) updateProgressLabelEl.textContent = "100%";
+        setUpdateStatus("インストール中... まもなく再起動します", "available");
+      });
       tauriEvent.listen("server-port-changed", (event) => {
         const port = event?.payload;
         if (Number.isInteger(port) && port !== activePort) {
@@ -1893,6 +2016,7 @@
     renderDisplaySettingsControls();
     setupShortcuts();
     setupSettingsControls();
+    await loadAppVersion();
     await syncServerPort();
 
     const savedMonitorId = localStorage.getItem(MONITOR_STORAGE_KEY);

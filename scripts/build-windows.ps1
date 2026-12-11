@@ -32,7 +32,13 @@ try {
     if (-not (Test-Path "node_modules")) {
         npm install
     }
-    npm run build
+    if ($env:TAURI_SIGNING_PRIVATE_KEY) {
+        Write-Host "==> Signing key detected: building with updater artifacts (.exe + .sig)..."
+        npm run build -- --config src-tauri/tauri.updater.conf.json
+    }
+    else {
+        npm run build
+    }
 }
 finally {
     Pop-Location

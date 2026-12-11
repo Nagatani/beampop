@@ -48,5 +48,13 @@
         "installMode": "currentUser"
       }
     }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEUzOUIwQkU0RDFENTJDRkIKUldUN0xOWFI1QXViNDg0TE9ZMVJyS3lmVXdKWDRNK1F4Y1k1Z20xNUJsZHZYZEc5dkJVbGhBRWEK",
+      "endpoints": [
+        "https://github.com/Nagatani/beampop/releases/latest/download/latest.json"
+      ]
+    }
   }
 }
