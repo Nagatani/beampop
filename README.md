@@ -172,7 +172,7 @@ npx tauri signer generate -w ~/.tauri/beampop.key
    - `TAURI_SIGNING_PRIVATE_KEY`: 秘密鍵の内容
    - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: パスワード（空なら不要）
 
-> 秘密鍵が未登録でも `main` ブランチ push 時の通常ビルド（`.dmg` / `.exe` / `.msi`）は問題なく完了します。
+> 秘密鍵が未登録でも手動実行（`workflow_dispatch`）やタグ push 時の通常ビルド（`.dmg` / `.exe` / `.msi`）は問題なく完了します。通常の `main` ブランチへの push ではビルドは実行されません。
 
 #### 2. 新バージョンをリリースする手順
 
