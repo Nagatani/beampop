@@ -1,6 +1,6 @@
 [package]
 name = "beampop"
-version = "0.2.1"
+version = "0.2.2"
 description = "BeamPop — real-time transparent reaction overlay for lectures"
 authors = ["BeamPop"]
 edition = "2021"
