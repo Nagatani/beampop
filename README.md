@@ -180,10 +180,19 @@ npx tauri signer generate -w ~/.tauri/beampop.key
 
 ```bash
 # 事前確認（変更なし）
-./scripts/release.sh 0.2.0 --dry-run
+./scripts/release.sh patch --dry-run
 
-# バージョン更新 → コミット → タグ作成 → push（GitHub Actions が自動リリース）
-./scripts/release.sh 0.2.0
+# パッチ / マイナー / メジャー バージョンアップしてリリース
+./scripts/release.sh patch    # 例: 0.2.0 -> 0.2.1
+./scripts/release.sh minor    # 例: 0.2.0 -> 0.3.0
+./scripts/release.sh major    # 例: 0.2.0 -> 1.0.0
+
+# バージョンを明示指定してリリース
+./scripts/release.sh 0.2.1
+
+# 既存タグを現在の HEAD に付け直して再リリース
+./scripts/release.sh --retag
+./scripts/release.sh 0.2.0 --retag
 ```
 
 > プッシュせずにローカルでコミット＆タグ作成だけ行いたい場合は `--no-push` を付けて実行してください。
