@@ -179,8 +179,6 @@ fn normalize_path(path: &Path) -> PathBuf {
 
 struct ManagedServer {
     child: Child,
-    #[allow(dead_code)]
-    release_bin: Option<PathBuf>,
 }
 
 struct ServerState {
@@ -1100,64 +1098,38 @@ fn configure_overlay_window(app: &AppHandle) -> Result<(), Box<dyn std::error::E
     Ok(())
 }
 
+/// Global shortcuts: (key, frontend event, description used in warnings).
+/// Each is registered as Ctrl+Shift+<key>, plus Cmd+Shift+<key> on macOS.
+const GLOBAL_SHORTCUTS: [(Code, &str, &str); 3] = [
+    (Code::KeyH, "toggle-hud", "HUD"),
+    (Code::KeyS, "toggle-settings", "settings"),
+    (Code::KeyL, "toggle-logs", "logs"),
+];
+
 fn register_global_shortcuts(app: &AppHandle) {
-    let hud_shortcuts = [
-        #[cfg(target_os = "macos")]
-        Shortcut::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::KeyH),
-        Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyH),
-    ];
-
-    for shortcut in hud_shortcuts {
-        if let Err(err) = app.global_shortcut().on_shortcut(shortcut, |app, _sc, event| {
-            if event.state() == ShortcutState::Pressed {
-                let _ = app.emit("toggle-hud", ());
-            }
-        }) {
-            log_app(
-                app,
-                "WARN",
-                format!("Failed to register HUD shortcut {shortcut}: {err}"),
-            );
-        }
+    let mut modifier_sets = vec![Modifiers::CONTROL | Modifiers::SHIFT];
+    #[cfg(target_os = "macos")]
+    {
+        modifier_sets.insert(0, Modifiers::SUPER | Modifiers::SHIFT);
     }
 
-    let settings_shortcuts = [
-        #[cfg(target_os = "macos")]
-        Shortcut::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::KeyS),
-        Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyS),
-    ];
-
-    for shortcut in settings_shortcuts {
-        if let Err(err) = app.global_shortcut().on_shortcut(shortcut, |app, _sc, event| {
-            if event.state() == ShortcutState::Pressed {
-                let _ = app.emit("toggle-settings", ());
+    for (code, event_name, description) in GLOBAL_SHORTCUTS {
+        for &modifiers in &modifier_sets {
+            let shortcut = Shortcut::new(Some(modifiers), code);
+            let result = app
+                .global_shortcut()
+                .on_shortcut(shortcut, move |app, _sc, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        let _ = app.emit(event_name, ());
+                    }
+                });
+            if let Err(err) = result {
+                log_app(
+                    app,
+                    "WARN",
+                    format!("Failed to register {description} shortcut {shortcut}: {err}"),
+                );
             }
-        }) {
-            log_app(
-                app,
-                "WARN",
-                format!("Failed to register settings shortcut {shortcut}: {err}"),
-            );
-        }
-    }
-
-    let logs_shortcuts = [
-        #[cfg(target_os = "macos")]
-        Shortcut::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::KeyL),
-        Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyL),
-    ];
-
-    for shortcut in logs_shortcuts {
-        if let Err(err) = app.global_shortcut().on_shortcut(shortcut, |app, _sc, event| {
-            if event.state() == ShortcutState::Pressed {
-                let _ = app.emit("toggle-logs", ());
-            }
-        }) {
-            log_app(
-                app,
-                "WARN",
-                format!("Failed to register logs shortcut {shortcut}: {err}"),
-            );
         }
     }
 }
@@ -1279,6 +1251,33 @@ fn attach_output_loggers(app: &AppHandle, child: &mut Child) {
     }
 }
 
+/// Builds a server command with the environment and stdio shared by the bundled
+/// release and the `mix run` development fallback. On Unix the child gets its own
+/// process group so shutdown can signal the release shell and every BEAM
+/// descendant at once; on Windows no console window is opened.
+fn server_command(program: &Path, cwd: &Path, log_dir: &Path, port: u16) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.current_dir(cwd)
+        .env("BEAMPOP_PORT", port.to_string())
+        .env("BEAMPOP_PARENT_PID", std::process::id().to_string())
+        .env("BEAMPOP_LOG_DIR", log_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    #[cfg(target_os = "windows")]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    #[cfg(unix)]
+    {
+        cmd.process_group(0);
+    }
+
+    cmd
+}
+
 fn spawn_release(bin: &Path, log_dir: &Path, tmp_dir: &Path, port: u16) -> std::io::Result<Child> {
     let bin = normalize_path(bin);
     let release_root = bin
@@ -1286,93 +1285,31 @@ fn spawn_release(bin: &Path, log_dir: &Path, tmp_dir: &Path, port: u16) -> std::
         .and_then(|p| p.parent())
         .map(normalize_path)
         .unwrap_or_else(|| normalize_path(log_dir));
-    let port_str = port.to_string();
-    let parent_pid = std::process::id().to_string();
 
-    #[cfg(target_os = "windows")]
-    {
-        // On Windows, invoke the .bat directly (Rust's std::process::Command safely quotes
-        // .bat/.cmd arguments via cmd.exe) and disable Erlang distribution (`epmd`) so
-        // firewalls/permissions never block local startup.
-        Command::new(&bin)
-            .arg("start")
-            .current_dir(&release_root)
-            .env("BEAMPOP_PORT", &port_str)
-            .env("BEAMPOP_PARENT_PID", &parent_pid)
-            .env("BEAMPOP_LOG_DIR", log_dir)
-            .env("RELEASE_DISTRIBUTION", "none")
-            .env("RELEASE_TMP", tmp_dir)
-            .creation_flags(CREATE_NO_WINDOW)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let mut cmd = Command::new(&bin);
-        cmd.arg("start")
-            .current_dir(&release_root)
-            .env("BEAMPOP_PORT", &port_str)
-            .env("BEAMPOP_PARENT_PID", &parent_pid)
-            .env("BEAMPOP_LOG_DIR", log_dir)
-            .env("RELEASE_DISTRIBUTION", "none")
-            .env("RELEASE_TMP", tmp_dir)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-
-        #[cfg(unix)]
-        {
-            // Place the release shell and all BEAM descendants in their own process group
-            // so shutdown cleanly signals the whole group at once.
-            cmd.process_group(0);
-        }
-
-        cmd.spawn()
-    }
+    // On Windows the .bat is invoked directly (std::process::Command quotes .bat/.cmd
+    // arguments safely via cmd.exe). Erlang distribution (epmd) is disabled so
+    // firewalls/permissions never block local startup.
+    server_command(&bin, &release_root, log_dir, port)
+        .arg("start")
+        .env("RELEASE_DISTRIBUTION", "none")
+        .env("RELEASE_TMP", tmp_dir)
+        .spawn()
 }
 
 fn spawn_dev_mix(server_dir: &Path, log_dir: &Path, port: u16) -> std::io::Result<Child> {
     let server_dir = normalize_path(server_dir);
-    let port_str = port.to_string();
-    let parent_pid = std::process::id().to_string();
 
     #[cfg(target_os = "windows")]
-    {
-        Command::new("cmd")
-            .args(["/C", "mix", "run", "--no-halt"])
-            .current_dir(&server_dir)
-            .env("BEAMPOP_PORT", &port_str)
-            .env("BEAMPOP_PARENT_PID", &parent_pid)
-            .env("BEAMPOP_LOG_DIR", log_dir)
-            .creation_flags(CREATE_NO_WINDOW)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-    }
+    let mut cmd = {
+        let mut cmd = server_command(Path::new("cmd"), &server_dir, log_dir, port);
+        cmd.args(["/C", "mix"]);
+        cmd
+    };
 
     #[cfg(not(target_os = "windows"))]
-    {
-        let mut cmd = Command::new("mix");
-        cmd.args(["run", "--no-halt"])
-            .current_dir(&server_dir)
-            .env("BEAMPOP_PORT", &port_str)
-            .env("BEAMPOP_PARENT_PID", &parent_pid)
-            .env("BEAMPOP_LOG_DIR", log_dir)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+    let mut cmd = server_command(Path::new("mix"), &server_dir, log_dir, port);
 
-        #[cfg(unix)]
-        {
-            cmd.process_group(0);
-        }
-
-        cmd.spawn()
-    }
+    cmd.args(["run", "--no-halt"]).spawn()
 }
 
 fn start_elixir_server(app: &AppHandle) -> Option<ManagedServer> {
@@ -1431,10 +1368,7 @@ fn start_elixir_server(app: &AppHandle) -> Option<ManagedServer> {
                     ),
                 );
                 attach_output_loggers(app, &mut child);
-                return Some(ManagedServer {
-                    child,
-                    release_bin: Some(bin),
-                });
+                return Some(ManagedServer { child });
             }
             Err(err) => {
                 log_app(
@@ -1473,10 +1407,7 @@ fn start_elixir_server(app: &AppHandle) -> Option<ManagedServer> {
                     ),
                 );
                 attach_output_loggers(app, &mut child);
-                return Some(ManagedServer {
-                    child,
-                    release_bin: None,
-                });
+                return Some(ManagedServer { child });
             }
             Err(err) => {
                 log_app(
