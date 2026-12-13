@@ -421,7 +421,11 @@ defmodule Beampop.RoomServer do
     case File.mkdir_p(dir) do
       :ok ->
         {{y, m, d}, {hh, mm, ss}} = :calendar.local_time()
-        stamp = :io_lib.format("~4..0B-~2..0B-~2..0B_~2..0B~2..0B~2..0B", [y, m, d, hh, mm, ss]) |> IO.iodata_to_binary()
+
+        stamp =
+          :io_lib.format("~4..0B-~2..0B-~2..0B_~2..0B~2..0B~2..0B", [y, m, d, hh, mm, ss])
+          |> IO.iodata_to_binary()
+
         file_path = Path.join(dir, "beampop_#{stamp}.csv")
 
         case File.write(file_path, [@csv_bom, @csv_header]) do
@@ -453,6 +457,7 @@ defmodule Beampop.RoomServer do
 
   defp format_local_timestamp do
     {{y, m, d}, {hh, mm, ss}} = :calendar.local_time()
+
     :io_lib.format("~4..0B-~2..0B-~2..0B ~2..0B:~2..0B:~2..0B", [y, m, d, hh, mm, ss])
     |> IO.iodata_to_binary()
   end

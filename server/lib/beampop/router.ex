@@ -91,7 +91,9 @@ defmodule Beampop.Router do
     remote_ip = format_remote_ip(conn)
 
     conn
-    |> WebSockAdapter.upgrade(Beampop.WsHandler, [role: :host, remote_ip: remote_ip], timeout: 60_000)
+    |> WebSockAdapter.upgrade(Beampop.WsHandler, [role: :host, remote_ip: remote_ip],
+      timeout: 60_000
+    )
     |> halt()
   end
 
@@ -99,7 +101,9 @@ defmodule Beampop.Router do
     remote_ip = format_remote_ip(conn)
 
     conn
-    |> WebSockAdapter.upgrade(Beampop.WsHandler, [role: :student, remote_ip: remote_ip], timeout: 60_000)
+    |> WebSockAdapter.upgrade(Beampop.WsHandler, [role: :student, remote_ip: remote_ip],
+      timeout: 60_000
+    )
     |> halt()
   end
 
@@ -119,7 +123,10 @@ defmodule Beampop.Router do
 
       {:more, chunk, conn} ->
         body = acc <> chunk
-        if byte_size(body) > limit, do: {:error, :too_large, conn}, else: read_full_body(conn, limit, body)
+
+        if byte_size(body) > limit,
+          do: {:error, :too_large, conn},
+          else: read_full_body(conn, limit, body)
 
       {:error, reason} ->
         {:error, reason, conn}

@@ -82,7 +82,11 @@ defmodule BeampopTest do
   test "RoomServer records reaction and text logs with IP and exports CSV" do
     :ok = RoomServer.clear_logs()
 
-    RoomServer.broadcast_reaction(%{"kind" => "emoji", "value" => "🔥", "label" => "熱い"}, "192.168.10.25")
+    RoomServer.broadcast_reaction(
+      %{"kind" => "emoji", "value" => "🔥", "label" => "熱い"},
+      "192.168.10.25"
+    )
+
     RoomServer.broadcast_text("とても分かりやすい説明でした！", "192.168.10.42")
 
     # Ensure casts are processed before reading logs
@@ -124,7 +128,9 @@ defmodule BeampopTest do
   end
 
   test "find_available_port skips ports that are already in use" do
-    {:ok, sock} = :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false, reuseaddr: false])
+    {:ok, sock} =
+      :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false, reuseaddr: false])
+
     {:ok, busy_port} = :inet.port(sock)
 
     try do

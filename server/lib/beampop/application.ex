@@ -12,7 +12,9 @@ defmodule Beampop.Application do
       case Beampop.find_available_port(preferred) do
         {:ok, selected} ->
           if selected != preferred do
-            Logger.warning("Port #{preferred} is already in use; falling back to port #{selected}")
+            Logger.warning(
+              "Port #{preferred} is already in use; falling back to port #{selected}"
+            )
           end
 
           selected
@@ -34,7 +36,10 @@ defmodule Beampop.Application do
 
     case Supervisor.start_link(children, opts) do
       {:ok, pid} ->
-        Logger.info("BeamPop server started on http://#{ip}:#{port} (listening on 0.0.0.0:#{port})")
+        Logger.info(
+          "BeamPop server started on http://#{ip}:#{port} (listening on 0.0.0.0:#{port})"
+        )
+
         {:ok, pid}
 
       error ->
