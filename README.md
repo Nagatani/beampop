@@ -22,7 +22,7 @@
    ▼
 [Tauri v2 透過オーバーレイ (BeamPop)]
    ・背景完全透過 / 枠なし / 常に最前面 / クリックスルー
-   ・画面隅にQRコード＆接続人数HUD（Cmd/Ctrl + Shift + H で表示切替）
+   ・画面隅にQRコード＆接続人数HUD（Ctrl + Option + Cmd + H / Ctrl + Alt + Shift + H で表示切替）
 ```
 
 ---
@@ -210,10 +210,12 @@ npx tauri signer generate -w ~/.tauri/beampop.key
 
 | 操作 | ショートカット | 説明 |
 | --- | --- | --- |
-| QRコードパネル表示切替 | `Cmd + Shift + H`（macOS） / `Ctrl + Shift + H`（Windows） | クリックスルー状態のまま、右上のQRコード＆接続人数パネルを表示/非表示にします |
-| 設定画面を開く／閉じる | `Cmd + Shift + S`（macOS） / `Ctrl + Shift + S`（Windows） | 設定モーダルを開きます（開いている間はクリックスルーが自動解除され、**表示ディスプレイ切替**・絵文字・カスタム画像・テキストスタンプ・自由テキスト送信を編集できます。`Esc` でも閉じます） |
-| ログ一覧を開く／閉じる | `Cmd + Shift + L`（macOS） / `Ctrl + Shift + L`（Windows） | セッションログ一覧・CSVエクスポート画面を開きます |
+| QRコードパネル表示切替 | `Ctrl + Option + Cmd + H`（macOS） / `Ctrl + Alt + Shift + H`（Windows） | クリックスルー状態のまま、右上のQRコード＆接続人数パネルを表示/非表示にします |
+| 設定画面を開く／閉じる | `Ctrl + Option + Cmd + S`（macOS） / `Ctrl + Alt + Shift + S`（Windows） | 設定モーダルを開きます（開いている間はクリックスルーが自動解除され、**表示ディスプレイ切替**・絵文字・カスタム画像・テキストスタンプ・自由テキスト送信を編集できます。`Esc` でも閉じます） |
+| ログ一覧を開く／閉じる | `Ctrl + Option + Cmd + L`（macOS） / `Ctrl + Alt + Shift + L`（Windows） | セッションログ一覧・CSVエクスポート画面を開きます |
 | アプリ終了 | `Cmd + Q`（macOS） / `Alt + F4`（Windows） | オーバーレイと Elixir サーバーを両方終了します |
+
+> ショートカットは BeamPop の起動中、システム全体で有効になります。PowerPoint / Keynote などの `Cmd + Shift + S`（別名で保存）と衝突しないよう、修飾キーを3つ組み合わせています。
 
 ### PowerPoint / Keynote 発表者モード（マルチディスプレイ）およびメニューからの操作
 
@@ -224,7 +226,7 @@ npx tauri signer generate -w ~/.tauri/beampop.key
 
 #### 発表者モードでの手順
 1. プロジェクターや外部モニターを接続した状態で BeamPop を起動します（起動後に接続した場合はメニューの **「ディスプレイを再検出」** を実行）。
-2. メニュー（または `Cmd/Ctrl + Shift + S` の設定画面）の **表示ディスプレイ** からスライドが映る外部ディスプレイを選択します。
+2. メニュー（または `Ctrl + Option + Cmd + S` / `Ctrl + Alt + Shift + S` の設定画面）の **表示ディスプレイ** からスライドが映る外部ディスプレイを選択します。
 3. PowerPoint / Keynote の発表者モード（スライドショー）を開始します。macOS では `NSScreen` ネイティブ座標と最前面レベル（`NSScreenSaverWindowLevel` + `FullScreenAuxiliary`）で描画されるため、Retina／非Retina が混在する環境でもスライドショーの上へ正確にオーバーレイ表示されます。
 
 ---
@@ -249,7 +251,7 @@ npx tauri signer generate -w ~/.tauri/beampop.key
 ## トラブルシューティング
 
 - **サーバーが起動しない／QRコードが「起動中...」のまま表示されない場合:**
-  - 設定画面（`Cmd/Ctrl + Shift + S`）の **「システム」タブ**（またはトレイ／メニューバーの **「システム実行ログを開く...」**）を開くと、サーバー探索パス・起動コマンド・`stdout` / `stderr` のエラー詳細を確認でき、ログのコピーや **「サーバー再起動」** も行えます。
+  - 設定画面（`Ctrl + Option + Cmd + S` / `Ctrl + Alt + Shift + S`）の **「システム」タブ**（またはトレイ／メニューバーの **「システム実行ログを開く...」**）を開くと、サーバー探索パス・起動コマンド・`stdout` / `stderr` のエラー詳細を確認でき、ログのコピーや **「サーバー再起動」** も行えます。
   - 実行ログは `Documents/BeamPop/logs/app-runtime.log` にも自動保存されます。
   - サーバーが予期せず終了した場合は自動で再起動します（60 秒以内に 3 回まで）。それでも落ち続ける場合は自動再起動を止め、HUD に「サーバー未接続」と表示します。システムタブのログで原因を確認してから「サーバー再起動」を押してください。
 - **QR コードの URL がスマホから開けない（Wi-Fi 以外のアドレスが表示される）場合:**
@@ -257,5 +259,5 @@ npx tauri signer generate -w ~/.tauri/beampop.key
 - **スマホから接続できない場合:**
   - 講師 PC と学生スマホが同じ Wi-Fi（LAN）に接続されているか確認してください（大学 Wi-Fi 等で AP アイソレーションが有効な場合は、テザリングやモバイルルーター経由で利用してください）。
   - macOS / Windows のファイアウォールでポート `4000`（または `BeamPop`）のプライベートネットワーク通信を許可してください。
-- **グローバルショートカット (`Cmd + Shift + H`) が効かない場合（macOS）:**
+- **グローバルショートカット (`Ctrl + Option + Cmd + H`) が効かない場合（macOS）:**
   - 「システム設定」→「プライバシーとセキュリティ」→「アクセシビリティ」で BeamPop を許可してください。

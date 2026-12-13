@@ -762,14 +762,14 @@ fn build_tray_menu(app: &AppHandle, monitors: &[MonitorInfo]) -> tauri::Result<M
         MENU_OPEN_SETTINGS,
         "設定を開く...",
         true,
-        Some("CmdOrCtrl+Shift+S"),
+        Some(shortcut_accel('S').as_str()),
     )?;
     let logs_item = MenuItem::with_id(
         app,
         MENU_OPEN_LOGS,
         "ログ一覧を開く...",
         true,
-        Some("CmdOrCtrl+Shift+L"),
+        Some(shortcut_accel('L').as_str()),
     )?;
     let sys_logs_item = MenuItem::with_id(
         app,
@@ -790,7 +790,7 @@ fn build_tray_menu(app: &AppHandle, monitors: &[MonitorInfo]) -> tauri::Result<M
         MENU_TOGGLE_HUD,
         "QRコードパネル (HUD) 表示切替",
         true,
-        Some("CmdOrCtrl+Shift+H"),
+        Some(shortcut_accel('H').as_str()),
     )?;
     let display_sub = build_display_submenu(app, monitors)?;
     let quit_item = MenuItem::with_id(
@@ -824,14 +824,14 @@ fn build_macos_app_menu(
         MENU_OPEN_SETTINGS,
         "設定を開く...",
         true,
-        Some("Cmd+Shift+S"),
+        Some(shortcut_accel('S').as_str()),
     )?;
     let logs_item = MenuItem::with_id(
         app,
         MENU_OPEN_LOGS,
         "ログ一覧を開く...",
         true,
-        Some("Cmd+Shift+L"),
+        Some(shortcut_accel('L').as_str()),
     )?;
     let sys_logs_item = MenuItem::with_id(
         app,
@@ -863,7 +863,7 @@ fn build_macos_app_menu(
         MENU_TOGGLE_HUD,
         "QRコードパネル (HUD) 表示切替",
         true,
-        Some("Cmd+Shift+H"),
+        Some(shortcut_accel('H').as_str()),
     )?;
     let display_sub = build_display_submenu(app, monitors)?;
 
@@ -1238,38 +1238,52 @@ fn configure_overlay_window(app: &AppHandle) -> Result<(), Box<dyn std::error::E
     Ok(())
 }
 
-/// Global shortcuts: (key, frontend event, description used in warnings).
-/// Each is registered as Ctrl+Shift+<key>, plus Cmd+Shift+<key> on macOS.
+/// Global shortcuts: (key, frontend event, description used in warnings), registered
+/// with `SHORTCUT_MODIFIERS`. They are captured system-wide while BeamPop runs, so
+/// they deliberately avoid the Cmd/Ctrl+Shift combos that other apps use
+/// (e.g. Cmd+Shift+S "Save As" in PowerPoint/Keynote).
 const GLOBAL_SHORTCUTS: [(Code, &str, &str); 3] = [
     (Code::KeyH, "toggle-hud", "HUD"),
     (Code::KeyS, "toggle-settings", "settings"),
     (Code::KeyL, "toggle-logs", "logs"),
 ];
 
-fn register_global_shortcuts(app: &AppHandle) {
-    let mut modifier_sets = vec![Modifiers::CONTROL | Modifiers::SHIFT];
-    #[cfg(target_os = "macos")]
-    {
-        modifier_sets.insert(0, Modifiers::SUPER | Modifiers::SHIFT);
-    }
+/// macOS: Ctrl+Option+Cmd+<key> / Windows & others: Ctrl+Alt+Shift+<key>.
+#[cfg(target_os = "macos")]
+const SHORTCUT_MODIFIERS: Modifiers = Modifiers::CONTROL
+    .union(Modifiers::ALT)
+    .union(Modifiers::SUPER);
+#[cfg(not(target_os = "macos"))]
+const SHORTCUT_MODIFIERS: Modifiers = Modifiers::CONTROL
+    .union(Modifiers::ALT)
+    .union(Modifiers::SHIFT);
 
+/// Menu accelerator prefix matching `SHORTCUT_MODIFIERS`.
+#[cfg(target_os = "macos")]
+const SHORTCUT_ACCEL_PREFIX: &str = "Ctrl+Alt+Cmd+";
+#[cfg(not(target_os = "macos"))]
+const SHORTCUT_ACCEL_PREFIX: &str = "Ctrl+Alt+Shift+";
+
+fn shortcut_accel(key: char) -> String {
+    format!("{SHORTCUT_ACCEL_PREFIX}{key}")
+}
+
+fn register_global_shortcuts(app: &AppHandle) {
     for (code, event_name, description) in GLOBAL_SHORTCUTS {
-        for &modifiers in &modifier_sets {
-            let shortcut = Shortcut::new(Some(modifiers), code);
-            let result = app
-                .global_shortcut()
-                .on_shortcut(shortcut, move |app, _sc, event| {
-                    if event.state() == ShortcutState::Pressed {
-                        let _ = app.emit(event_name, ());
-                    }
-                });
-            if let Err(err) = result {
-                log_app(
-                    app,
-                    "WARN",
-                    format!("Failed to register {description} shortcut {shortcut}: {err}"),
-                );
-            }
+        let shortcut = Shortcut::new(Some(SHORTCUT_MODIFIERS), code);
+        let result = app
+            .global_shortcut()
+            .on_shortcut(shortcut, move |app, _sc, event| {
+                if event.state() == ShortcutState::Pressed {
+                    let _ = app.emit(event_name, ());
+                }
+            });
+        if let Err(err) = result {
+            log_app(
+                app,
+                "WARN",
+                format!("Failed to register {description} shortcut {shortcut}: {err}"),
+            );
         }
     }
 }

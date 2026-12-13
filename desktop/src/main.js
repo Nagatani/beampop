@@ -76,7 +76,8 @@
   const hudHintEl = document.getElementById("hud-hint");
 
   const IS_MAC = /mac/i.test(navigator.userAgentData?.platform || navigator.platform || "");
-  const SHORTCUT_MOD = IS_MAC ? "⌘⇧" : "Ctrl+Shift+";
+  // Must match SHORTCUT_MODIFIERS in src-tauri/src/lib.rs.
+  const SHORTCUT_MOD = IS_MAC ? "⌃⌥⌘" : "Ctrl+Alt+Shift+";
   // Consecutive /api/info failures before the HUD tells the instructor the
   // server is unreachable (bootstrap polls every 600ms, so ~3s at startup).
   const SERVER_OFFLINE_NOTICE_AFTER = 5;
@@ -2051,14 +2052,19 @@
         setSettingsOpen(false);
         return;
       }
-      const isModifier = event.metaKey || event.ctrlKey;
-      if (isModifier && event.shiftKey && event.key.toLowerCase() === "h") {
+      // Same combos as the global shortcuts (useful in a browser preview). Match on
+      // event.code: with Option held, macOS reports e.g. "˙" instead of "h" in event.key.
+      const isShortcut = IS_MAC
+        ? event.ctrlKey && event.altKey && event.metaKey
+        : event.ctrlKey && event.altKey && event.shiftKey;
+      if (!isShortcut) return;
+      if (event.code === "KeyH") {
         event.preventDefault();
         toggleHud();
-      } else if (isModifier && event.shiftKey && event.key.toLowerCase() === "s") {
+      } else if (event.code === "KeyS") {
         event.preventDefault();
         toggleSettings();
-      } else if (isModifier && event.shiftKey && event.key.toLowerCase() === "l") {
+      } else if (event.code === "KeyL") {
         event.preventDefault();
         toggleLogs();
       }
