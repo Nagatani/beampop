@@ -262,4 +262,36 @@ defmodule BeampopTest do
       refute_receive {:send_json, %{type: "reaction"}}, 100
     end
   end
+
+  describe "IpResolver.best_ip/1" do
+    defp iface(name, addrs) do
+      {String.to_charlist(name), [flags: [:up, :running]] ++ Enum.map(addrs, &{:addr, &1})}
+    end
+
+    test "prefers the physical Wi-Fi adapter over virtual adapters" do
+      ifaddrs = [
+        iface("vEthernet (WSL)", [{172, 20, 112, 1}]),
+        iface("VirtualBox Host-Only Network", [{192, 168, 56, 1}]),
+        iface("Wi-Fi", [{10, 0, 5, 23}]),
+        iface("utun3", [{192, 168, 200, 2}])
+      ]
+
+      assert IpResolver.best_ip(ifaddrs) == "10.0.5.23"
+    end
+
+    test "prefers en0 on macOS and skips link-local addresses" do
+      ifaddrs = [
+        iface("bridge100", [{192, 168, 64, 1}]),
+        iface("en0", [{169, 254, 3, 4}, {192, 168, 86, 44}]),
+        iface("en5", [{192, 168, 1, 9}])
+      ]
+
+      assert IpResolver.best_ip(ifaddrs) == "192.168.86.44"
+    end
+
+    test "falls back to a virtual adapter, then to loopback" do
+      assert IpResolver.best_ip([iface("vmnet8", [{172, 16, 1, 1}])]) == "172.16.1.1"
+      assert IpResolver.best_ip([]) == "127.0.0.1"
+    end
+  end
 end
