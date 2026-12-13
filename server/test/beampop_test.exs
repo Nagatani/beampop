@@ -140,4 +140,52 @@ defmodule BeampopTest do
       :gen_tcp.close(sock)
     end
   end
+
+  describe "host-only endpoint protection" do
+    test "rejects LAN clients on host-only endpoints" do
+      for {method, path} <- [
+            {:get, "/api/info"},
+            {:get, "/api/config"},
+            {:post, "/api/config"},
+            {:get, "/api/logs"},
+            {:get, "/api/logs/csv"},
+            {:delete, "/api/logs"},
+            {:get, "/ws/host"}
+          ] do
+        conn =
+          conn(method, path)
+          |> Map.put(:remote_ip, {192, 168, 1, 50})
+          |> Router.call([])
+
+        assert conn.status == 403, "expected 403 for #{method} #{path}"
+      end
+    end
+
+    test "still serves the student page and health check to LAN clients" do
+      for path <- ["/", "/api/health"] do
+        conn = conn(:get, path) |> Map.put(:remote_ip, {192, 168, 1, 50}) |> Router.call([])
+        assert conn.status == 200
+      end
+    end
+
+    test "rejects foreign browser origins even from loopback" do
+      conn =
+        conn(:post, "/api/config", "{}")
+        |> put_req_header("origin", "https://evil.example.com")
+        |> Router.call([])
+
+      assert conn.status == 403
+      assert get_resp_header(conn, "access-control-allow-origin") == []
+    end
+
+    test "allows the Tauri webview origin and echoes it in CORS headers" do
+      conn =
+        conn(:get, "/api/config")
+        |> put_req_header("origin", "tauri://localhost")
+        |> Router.call([])
+
+      assert conn.status == 200
+      assert get_resp_header(conn, "access-control-allow-origin") == ["tauri://localhost"]
+    end
+  end
 end

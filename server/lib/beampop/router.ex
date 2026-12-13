@@ -4,12 +4,21 @@ defmodule Beampop.Router do
   """
 
   use Plug.Router
+  import Bitwise, only: [>>>: 2]
 
   @max_config_body_bytes 2_000_000
 
-  plug :cors
-  plug :match
-  plug :dispatch
+  # Endpoints that only the instructor's desktop overlay (same machine) may use.
+  # Students on the LAN only need `/`, `/api/health` and `/ws/student`.
+  @host_only_paths ["/api/info", "/api/config", "/api/logs", "/api/logs/csv", "/ws/host"]
+
+  # Origins of the Tauri webview (macOS/Linux: tauri://localhost, Windows: http://tauri.localhost).
+  @tauri_origins ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"]
+
+  plug(:cors)
+  plug(:restrict_host_only)
+  plug(:match)
+  plug(:dispatch)
 
   get "/" do
     html_path = Path.join(:code.priv_dir(:beampop), "static/student.html")
@@ -140,26 +149,73 @@ defmodule Beampop.Router do
     |> send_resp(status, Jason.encode!(data))
   end
 
+  # BeamPop is accessed directly (no reverse proxy), so `X-Forwarded-For` is never
+  # trusted: it would let clients spoof the IP recorded in session logs.
   defp format_remote_ip(conn) do
-    case Plug.Conn.get_req_header(conn, "x-forwarded-for") do
-      [forwarded | _] when is_binary(forwarded) and forwarded != "" ->
-        forwarded |> String.split(",") |> List.first() |> String.trim()
-
-      _ ->
-        case conn.remote_ip do
-          tuple when is_tuple(tuple) ->
-            tuple |> :inet.ntoa() |> to_string()
-
-          _ ->
-            "unknown"
-        end
+    case conn.remote_ip do
+      tuple when is_tuple(tuple) -> tuple |> :inet.ntoa() |> to_string()
+      _ -> "unknown"
     end
   end
 
   defp cors(conn, _opts) do
-    conn
-    |> put_resp_header("access-control-allow-origin", "*")
-    |> put_resp_header("access-control-allow-methods", "GET, POST, DELETE, OPTIONS")
-    |> put_resp_header("access-control-allow-headers", "content-type")
+    case request_origin(conn) do
+      origin when is_binary(origin) ->
+        if allowed_host_origin?(origin) do
+          conn
+          |> put_resp_header("access-control-allow-origin", origin)
+          |> put_resp_header("vary", "origin")
+          |> put_resp_header("access-control-allow-methods", "GET, POST, DELETE, OPTIONS")
+          |> put_resp_header("access-control-allow-headers", "content-type")
+        else
+          conn
+        end
+
+      nil ->
+        conn
+    end
   end
+
+  defp restrict_host_only(%Plug.Conn{request_path: path} = conn, _opts)
+       when path in @host_only_paths do
+    origin = request_origin(conn)
+
+    if loopback?(conn.remote_ip) and (is_nil(origin) or allowed_host_origin?(origin)) do
+      conn
+    else
+      conn
+      |> send_json(403, %{error: "forbidden"})
+      |> halt()
+    end
+  end
+
+  defp restrict_host_only(conn, _opts), do: conn
+
+  defp request_origin(conn) do
+    case get_req_header(conn, "origin") do
+      [origin | _] when origin != "" -> origin
+      _ -> nil
+    end
+  end
+
+  @doc false
+  def allowed_host_origin?(origin) when origin in @tauri_origins, do: true
+
+  def allowed_host_origin?(origin) when is_binary(origin) do
+    # Allow local development previews (e.g. http://localhost:1420, http://127.0.0.1:4000).
+    case URI.parse(origin) do
+      %URI{scheme: scheme, host: host} when scheme in ["http", "https"] ->
+        host in ["localhost", "127.0.0.1", "[::1]", "::1"]
+
+      _ ->
+        false
+    end
+  end
+
+  def allowed_host_origin?(_), do: false
+
+  defp loopback?({127, _, _, _}), do: true
+  defp loopback?({0, 0, 0, 0, 0, 0, 0, 1}), do: true
+  defp loopback?({0, 0, 0, 0, 0, 0xFFFF, a, _b}), do: a >>> 8 == 127
+  defp loopback?(_), do: false
 end
