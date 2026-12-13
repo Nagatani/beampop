@@ -36,6 +36,31 @@
         el.remove();
       };
 
+      // Appends the element and removes it when `animationName` ends, with a
+      // timer as a safety net in case animationend never fires.
+      const mount = (animationName, fallbackMs) => {
+        el.addEventListener("animationend", (event) => {
+          if (event.animationName === animationName) cleanup();
+        });
+        setTimeout(cleanup, fallbackMs);
+        stageEl.appendChild(el);
+      };
+
+      // Shared by "corners" and "random-pop": grow in place, wobble, fade out.
+      const popInPlace = (styleClass, x, y, durationJitter) => {
+        el.classList.add(styleClass);
+        const duration = (displaySettings.popDurationSec || 3) + Math.random() * durationJitter;
+        const maxRot = isWide ? 3 : 12;
+
+        el.style.left = `${x.toFixed(2)}vw`;
+        el.style.top = `${y.toFixed(2)}vh`;
+        el.style.setProperty("--duration", `${duration.toFixed(2)}s`);
+        el.style.setProperty("--rot-start", `${(-maxRot + Math.random() * (maxRot * 2)).toFixed(1)}deg`);
+        el.style.setProperty("--rot-mid", `${(-maxRot * 0.5 + Math.random() * maxRot).toFixed(1)}deg`);
+        el.style.setProperty("--rot-end", `${(-maxRot * 0.3 + Math.random() * (maxRot * 0.6)).toFixed(1)}deg`);
+        mount("beamPopLife", Math.ceil(duration * 1000) + 400);
+      };
+
       if (style === "fall-pile") {
         el.classList.add("style-fall-pile");
         const x = minX + Math.random() * Math.max(1, maxX - minX);
@@ -67,47 +92,21 @@
           el.classList.add("is-fading");
         }, fadeStartMs);
 
-        el.addEventListener("animationend", (event) => {
-          if (event.animationName === "beamPileFadeOut") {
-            cleanup();
-          }
-        });
-
-        setTimeout(cleanup, fadeStartMs + 1100);
-        stageEl.appendChild(el);
+        mount("beamPileFadeOut", fadeStartMs + 1100);
         return;
       }
 
       if (style === "corners") {
-        el.classList.add("style-corners");
         const corner = Math.floor(Math.random() * 4); // 0: TL, 1: TR, 2: BL, 3: BR
         const isLeft = corner === 0 || corner === 2;
         const isTop = corner === 0 || corner === 1;
-
         const x = isLeft
           ? 4 + Math.random() * 14
           : isWide
             ? 52 + Math.random() * 16
             : 74 + Math.random() * 14;
-        const y = isTop
-          ? 5 + Math.random() * 16
-          : 72 + Math.random() * 14;
-
-        const duration = (displaySettings.popDurationSec || 3) + Math.random() * 0.5;
-        const maxRot = isWide ? 3 : 12;
-
-        el.style.left = `${x.toFixed(2)}vw`;
-        el.style.top = `${y.toFixed(2)}vh`;
-        el.style.setProperty("--duration", `${duration.toFixed(2)}s`);
-        el.style.setProperty("--rot-start", `${(-maxRot + Math.random() * (maxRot * 2)).toFixed(1)}deg`);
-        el.style.setProperty("--rot-mid", `${(-maxRot * 0.5 + Math.random() * maxRot).toFixed(1)}deg`);
-        el.style.setProperty("--rot-end", `${(-maxRot * 0.3 + Math.random() * (maxRot * 0.6)).toFixed(1)}deg`);
-
-        el.addEventListener("animationend", (event) => {
-          if (event.animationName === "beamPopLife") cleanup();
-        });
-        setTimeout(cleanup, Math.ceil(duration * 1000) + 400);
-        stageEl.appendChild(el);
+        const y = isTop ? 5 + Math.random() * 16 : 72 + Math.random() * 14;
+        popInPlace("style-corners", x, y, 0.5);
         return;
       }
 
@@ -123,11 +122,7 @@
         el.style.top = `${y.toFixed(2)}vh`;
         el.style.setProperty("--duration", `${duration.toFixed(2)}s`);
 
-        el.addEventListener("animationend", (event) => {
-          if (event.animationName === "beamSlideLeft") cleanup();
-        });
-        setTimeout(cleanup, Math.ceil(duration * 1000) + 500);
-        stageEl.appendChild(el);
+        mount("beamSlideLeft", Math.ceil(duration * 1000) + 500);
         return;
       }
 
@@ -146,33 +141,14 @@
         el.style.setProperty("--rot", `${rot}deg`);
         el.style.setProperty("--duration", `${duration.toFixed(2)}s`);
 
-        el.addEventListener("animationend", (event) => {
-          if (event.animationName === "beamFountain") cleanup();
-        });
-        setTimeout(cleanup, Math.ceil(duration * 1000) + 400);
-        stageEl.appendChild(el);
+        mount("beamFountain", Math.ceil(duration * 1000) + 400);
         return;
       }
 
       if (style === "random-pop") {
-        el.classList.add("style-random-pop");
         const x = minX + Math.random() * Math.max(1, maxX - minX);
         const y = 10 + Math.random() * 72;
-        const duration = (displaySettings.popDurationSec || 3) + Math.random() * 0.6;
-        const maxRot = isWide ? 3 : 12;
-
-        el.style.left = `${x.toFixed(2)}vw`;
-        el.style.top = `${y.toFixed(2)}vh`;
-        el.style.setProperty("--duration", `${duration.toFixed(2)}s`);
-        el.style.setProperty("--rot-start", `${(-maxRot + Math.random() * (maxRot * 2)).toFixed(1)}deg`);
-        el.style.setProperty("--rot-mid", `${(-maxRot * 0.5 + Math.random() * maxRot).toFixed(1)}deg`);
-        el.style.setProperty("--rot-end", `${(-maxRot * 0.3 + Math.random() * (maxRot * 0.6)).toFixed(1)}deg`);
-
-        el.addEventListener("animationend", (event) => {
-          if (event.animationName === "beamPopLife") cleanup();
-        });
-        setTimeout(cleanup, Math.ceil(duration * 1000) + 400);
-        stageEl.appendChild(el);
+        popInPlace("style-random-pop", x, y, 0.6);
         return;
       }
 
@@ -194,14 +170,7 @@
       el.style.setProperty("--drift-x", `${driftX}px`);
       el.style.setProperty("--pop-tilt", `${popTilt}deg`);
 
-      el.addEventListener("animationend", (event) => {
-        if (event.animationName === "beamFloat") {
-          cleanup();
-        }
-      });
-
-      setTimeout(cleanup, Math.ceil(duration * 1000) + 500);
-      stageEl.appendChild(el);
+      mount("beamFloat", Math.ceil(duration * 1000) + 500);
     }
 
     function spawnReaction(msg) {
