@@ -38,7 +38,8 @@ beampop/
 ├── scripts/
 │   ├── build-macos.sh            # macOS 向け .app / .dmg ワンコマンドビルド
 │   ├── build-windows.ps1         # Windows 向け .exe / NSIS / MSI ワンコマンドビルド
-│   └── release.sh                # バージョン更新・タグ作成・プッシュ
+│   ├── release.sh                # バージョン更新・タグ作成・プッシュ
+│   └── release_assets.py         # リリースノート・latest.json 生成（release.yml から実行）
 ├── server/                       # Elixir アプリケーション (Phoenix 不使用)
 │   ├── config/config.exs         # テスト環境用設定（実ポート非使用・ログは一時ディレクトリ）
 │   ├── lib/
