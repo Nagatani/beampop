@@ -3,8 +3,9 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use tauri::menu::{CheckMenuItem, Menu, MenuBuilder, MenuItem, Submenu, SubmenuBuilder};
@@ -36,6 +37,11 @@ const MAX_APP_LOG_LINES: usize = 600;
 const MAX_APP_LOG_FILE_BYTES: u64 = 5 * 1024 * 1024;
 const DEFAULT_SERVER_PORT: u16 = 4000;
 const MAX_PORT_ATTEMPTS: u16 = 100;
+const SERVER_WATCH_INTERVAL: Duration = Duration::from_secs(2);
+/// Automatic restarts allowed within `AUTO_RESTART_WINDOW` before giving up
+/// (a server that keeps crashing needs the user to look at the system log).
+const MAX_AUTO_RESTARTS: usize = 3;
+const AUTO_RESTART_WINDOW: Duration = Duration::from_secs(60);
 
 const TRAY_ID: &str = "main-tray";
 const MENU_OPEN_SETTINGS: &str = "menu_open_settings";
@@ -218,6 +224,11 @@ struct ManagedServer {
 struct ServerState {
     server: Mutex<Option<ManagedServer>>,
     port: Mutex<u16>,
+    /// Serialises stop/start sequences (user restart vs. automatic restart) so two
+    /// servers are never spawned concurrently.
+    lifecycle: Mutex<()>,
+    /// Set once the app is quitting or updating: the watcher must not respawn.
+    shutting_down: AtomicBool,
 }
 
 impl Drop for ServerState {
@@ -231,12 +242,17 @@ impl ServerState {
         Self {
             server: Mutex::new(None),
             port: Mutex::new(DEFAULT_SERVER_PORT),
+            lifecycle: Mutex::new(()),
+            shutting_down: AtomicBool::new(false),
         }
     }
 
+    /// Stores the running server, terminating any server it replaces.
     fn set(&self, server: ManagedServer) {
         if let Ok(mut guard) = self.server.lock() {
-            *guard = Some(server);
+            if let Some(mut previous) = guard.replace(server) {
+                terminate_server_process(&mut previous.child);
+            }
         }
     }
 
@@ -260,6 +276,98 @@ impl ServerState {
             }
         }
     }
+
+    /// Stops the server for good (quit / update): disables automatic restarts first.
+    fn shutdown(&self) {
+        self.shutting_down.store(true, Ordering::SeqCst);
+        self.stop();
+    }
+
+    fn is_shutting_down(&self) -> bool {
+        self.shutting_down.load(Ordering::SeqCst)
+    }
+
+    /// If the managed server process has exited on its own, removes it and returns
+    /// a description of its exit status.
+    fn take_if_exited(&self) -> Option<String> {
+        let mut guard = self.server.lock().ok()?;
+        let exited = match guard.as_mut()?.child.try_wait() {
+            Ok(Some(status)) => status.to_string(),
+            Ok(None) => return None,
+            Err(err) => format!("unknown status ({err})"),
+        };
+        guard.take();
+        Some(exited)
+    }
+}
+
+/// Stops any running server and starts a fresh one, serialised with other restarts.
+fn restart_managed_server(app: &AppHandle) -> bool {
+    let state = app.state::<ServerState>();
+    let _lifecycle = state.lifecycle.lock();
+    if state.is_shutting_down() {
+        return false;
+    }
+    state.stop();
+    match start_elixir_server(app) {
+        Some(server) => {
+            state.set(server);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Background watcher: restarts the Elixir server if it exits unexpectedly (crash,
+/// killed by the OS, ...). Students' phones and the overlay reconnect on their own,
+/// and the overlay re-pushes its saved config on reconnect.
+fn spawn_server_watcher(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut recent_restarts: VecDeque<Instant> = VecDeque::new();
+        loop {
+            std::thread::sleep(SERVER_WATCH_INTERVAL);
+            let state = app.state::<ServerState>();
+            if state.is_shutting_down() {
+                break;
+            }
+
+            let status = {
+                let _lifecycle = state.lifecycle.lock();
+                state.take_if_exited()
+            };
+            let Some(status) = status else { continue };
+
+            if state.is_shutting_down() {
+                break;
+            }
+            log_app(&app, "WARN", format!("Elixir server exited unexpectedly: {status}"));
+
+            let now = Instant::now();
+            while recent_restarts
+                .front()
+                .is_some_and(|t| now.duration_since(*t) > AUTO_RESTART_WINDOW)
+            {
+                recent_restarts.pop_front();
+            }
+            if recent_restarts.len() >= MAX_AUTO_RESTARTS {
+                log_app(
+                    &app,
+                    "ERROR",
+                    format!(
+                        "Server keeps exiting (already restarted {MAX_AUTO_RESTARTS} times within {}s); automatic restart paused. Use 'サーバー再起動' in the System tab.",
+                        AUTO_RESTART_WINDOW.as_secs()
+                    ),
+                );
+                continue;
+            }
+
+            recent_restarts.push_back(now);
+            log_app(&app, "INFO", "Restarting Elixir server automatically...");
+            if !restart_managed_server(&app) {
+                log_app(&app, "ERROR", "Automatic server restart failed");
+            }
+        }
+    });
 }
 
 fn terminate_server_process(child: &mut Child) {
@@ -813,7 +921,7 @@ fn handle_menu_event(app: &AppHandle, menu_id: &str) {
             let _ = app.emit("monitors-refreshed", ());
         }
         MENU_QUIT => {
-            app.state::<ServerState>().stop();
+            app.state::<ServerState>().shutdown();
             app.exit(0);
         }
         other => {
@@ -1005,7 +1113,7 @@ async fn install_update(app: AppHandle) -> Result<(), String> {
         })?;
 
     log_app(&app, "INFO", "Update installed; stopping server and restarting BeamPop");
-    app.state::<ServerState>().stop();
+    app.state::<ServerState>().shutdown();
     app.restart();
 }
 
@@ -1031,9 +1139,7 @@ fn clear_app_logs(app: AppHandle) {
 #[tauri::command]
 fn restart_server(app: AppHandle) -> Result<(), String> {
     log_app(&app, "INFO", "Restarting Elixir server by user request...");
-    app.state::<ServerState>().stop();
-    if let Some(server) = start_elixir_server(&app) {
-        app.state::<ServerState>().set(server);
+    if restart_managed_server(&app) {
         Ok(())
     } else {
         Err("サーバーの起動に失敗しました。システム実行ログを確認してください。".to_string())
@@ -1506,6 +1612,7 @@ pub fn run() {
             if let Some(server) = start_elixir_server(handle) {
                 app.state::<ServerState>().set(server);
             }
+            spawn_server_watcher(handle.clone());
 
             Ok(())
         })
@@ -1515,7 +1622,7 @@ pub fn run() {
     app.run(|app_handle, event| match event {
         RunEvent::ExitRequested { .. } | RunEvent::Exit => {
             log_app(app_handle, "INFO", "BeamPop exiting; stopping Elixir server");
-            app_handle.state::<ServerState>().stop();
+            app_handle.state::<ServerState>().shutdown();
         }
         _ => {}
     });
