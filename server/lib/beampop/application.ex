@@ -26,24 +26,27 @@ defmodule Beampop.Application do
     Application.put_env(:beampop, :active_port, port)
     ip = Beampop.IpResolver.lan_ip()
 
-    children = [
-      Beampop.ParentWatchdog,
-      Beampop.RoomServer,
-      {Bandit, plug: Beampop.Router, ip: {0, 0, 0, 0}, port: port}
-    ]
+    http_server =
+      if Application.get_env(:beampop, :start_http_server, true) do
+        [{Bandit, plug: Beampop.Router, ip: {0, 0, 0, 0}, port: port}]
+      else
+        []
+      end
+
+    children = [Beampop.ParentWatchdog, Beampop.RoomServer | http_server]
 
     opts = [strategy: :one_for_one, name: Beampop.Supervisor]
 
     case Supervisor.start_link(children, opts) do
-      {:ok, pid} ->
+      {:ok, pid} when http_server != [] ->
         Logger.info(
           "BeamPop server started on http://#{ip}:#{port} (listening on 0.0.0.0:#{port})"
         )
 
         {:ok, pid}
 
-      error ->
-        error
+      other ->
+        other
     end
   end
 end

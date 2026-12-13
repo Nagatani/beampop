@@ -398,9 +398,13 @@ defmodule Beampop.RoomServer do
         dir
 
       _ ->
-        base = System.user_home() || File.cwd!()
-        Path.join([base, "Documents", "BeamPop", "logs"])
+        Application.get_env(:beampop, :log_dir) || default_log_dir()
     end
+  end
+
+  defp default_log_dir do
+    base = System.user_home() || File.cwd!()
+    Path.join([base, "Documents", "BeamPop", "logs"])
   end
 
   defp format_local_timestamp do
