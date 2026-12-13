@@ -72,6 +72,14 @@
   const lanUrlEl = document.getElementById("lan-url");
   const studentCountEl = document.getElementById("student-count");
   const wsDotEl = document.getElementById("ws-dot");
+  const hudStatusEl = document.getElementById("hud-status");
+  const hudHintEl = document.getElementById("hud-hint");
+
+  const IS_MAC = /mac/i.test(navigator.userAgentData?.platform || navigator.platform || "");
+  const SHORTCUT_MOD = IS_MAC ? "⌘⇧" : "Ctrl+Shift+";
+  // Consecutive /api/info failures before the HUD tells the instructor the
+  // server is unreachable (bootstrap polls every 600ms, so ~3s at startup).
+  const SERVER_OFFLINE_NOTICE_AFTER = 5;
 
   // Settings & Logs elements
   const settingsBackdropEl = document.getElementById("settings-backdrop");
@@ -155,6 +163,7 @@
   let systemLogLines = [];
   let systemLogFile = "";
   let serverOnline = false;
+  let serverFailStreak = 0;
   let logFilter = "all";
   let logSearchQuery = "";
   let positionMode = false;
@@ -1809,14 +1818,32 @@
       if (typeof info.student_count === "number") {
         updateStudentCount(info.student_count);
       }
-      serverOnline = true;
-      updateSystemStatusBadge();
+      setServerReachable(true);
       return true;
     } catch (_err) {
-      serverOnline = false;
-      updateSystemStatusBadge();
+      setServerReachable(false);
       return false;
     }
+  }
+
+  function setServerReachable(ok) {
+    serverOnline = ok;
+    serverFailStreak = ok ? 0 : serverFailStreak + 1;
+    updateSystemStatusBadge();
+
+    if (!hudStatusEl) return;
+    const showNotice = !ok && serverFailStreak >= SERVER_OFFLINE_NOTICE_AFTER;
+    hudStatusEl.classList.toggle("hidden", !showNotice);
+    hudStatusEl.textContent = showNotice
+      ? `サーバー未接続（${SHORTCUT_MOD}S →「システム」で確認）`
+      : "";
+  }
+
+  function renderShortcutHint() {
+    if (!hudHintEl) return;
+    hudHintEl.textContent = ["H: HUD", "S: 設定", "L: ログ"]
+      .map((item) => `${SHORTCUT_MOD}${item}`)
+      .join(" / ");
   }
 
   function connectWebSocket() {
@@ -2039,6 +2066,7 @@
   }
 
   async function bootstrap() {
+    renderShortcutHint();
     applyHudSettings();
     renderHudSettingsControls();
     renderDisplaySettingsControls();
