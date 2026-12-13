@@ -33,21 +33,26 @@
 beampop/
 ├── README.md
 ├── .github/workflows/
-│   └── release.yml               # macOS (.dmg) / Windows (.exe) 自動ビルド CI
+│   ├── ci.yml                    # PR / main 向けテスト・静的チェック
+│   └── release.yml               # macOS (.dmg) / Windows (.exe) 自動ビルド・リリース
 ├── scripts/
 │   ├── build-macos.sh            # macOS 向け .app / .dmg ワンコマンドビルド
-│   └── build-windows.ps1         # Windows 向け .exe / NSIS / MSI ワンコマンドビルド
+│   ├── build-windows.ps1         # Windows 向け .exe / NSIS / MSI ワンコマンドビルド
+│   └── release.sh                # バージョン更新・タグ作成・プッシュ
 ├── server/                       # Elixir アプリケーション (Phoenix 不使用)
+│   ├── config/config.exs         # テスト環境用設定（実ポート非使用・ログは一時ディレクトリ）
 │   ├── lib/
 │   │   ├── beampop.ex
 │   │   └── beampop/
 │   │       ├── application.ex    # Supervisor & Bandit 起動 (0.0.0.0:4000)
 │   │       ├── ip_resolver.ex    # LAN内IPv4アドレス自動取得
+│   │       ├── parent_watchdog.ex # 親プロセス (Tauri) 終了時にサーバーを自動停止
 │   │       ├── room_server.ex    # GenServer による接続管理・ブロードキャスト
 │   │       ├── ws_handler.ex     # WebSocket ハンドラ (/ws/host, /ws/student)
-│   │       └── router.ex         # Plug.Router (HTML配信・API・WSアップグレード)
+│   │       └── router.ex         # Plug.Router (HTML配信・API・WSアップグレード・アクセス制限)
 │   ├── priv/static/
 │   │   └── student.html          # 学生用スマホコントローラー画面
+│   ├── rel/env.sh.eex            # リリース起動時のファイルディスクリプタ上限調整
 │   ├── test/
 │   └── mix.exs
 └── desktop/                      # Tauri v2 デスクトップアプリ (BeamPop)
@@ -84,7 +89,7 @@ mix run --no-halt
 
 - ブラウザで `http://localhost:4000` を開くと学生用リアクション画面が表示されます。
 - `http://localhost:4000/api/info` で LAN IP・アクセス URL・接続人数 JSON を確認できます。
-- ポート変更: `BEAMPOP_PORT=4001 mix run --no-halt`（デフォルト `4000`。すでに使用中の場合は `4001`, `4002`... へ自動的にフォールバックして起動します）。
+- ポート変更: `BEAMPOP_PORT=4001 mix run --no-halt`（デフォルト `4000`。すでに使用中の場合は `4001`, `4002`... へ自動的にフォールバックして起動します。デスクトップアプリから起動された場合は、アプリ側が選んだポートをそのまま使用します）。
 
 ### 2. Tauri デスクトップアプリの開発起動
 
@@ -121,7 +126,7 @@ npm run dev
 
 #### 出力先
 - アプリ本体: `desktop/src-tauri/target/release/bundle/macos/BeamPop.app`
-- 配布用ディスクイメージ: `desktop/src-tauri/target/release/bundle/dmg/BeamPop_0.1.0_aarch64.dmg`（Intel Mac の場合は `x64`）
+- 配布用ディスクイメージ: `desktop/src-tauri/target/release/bundle/dmg/BeamPop_<version>_aarch64.dmg`（Intel Mac でビルドした場合は `x64`。GitHub Actions のリリースは Apple Silicon 版のみ）
 
 > **補足（未署名アプリの初回起動）:** Apple Developer 証明書で署名していない `.app` を他の Mac へコピーした場合、初回起動時に Gatekeeper の警告が出ます。右クリック →「開く」または `xattr -cr /Applications/BeamPop.app` で起動できます。
 
@@ -148,8 +153,8 @@ npm run dev
 3. `desktop/` で `npm run build`（`tauri build`）を実行
 
 #### 出力先
-- NSIS インストーラー（`.exe`、配布に最も推奨）: `desktop\src-tauri\target\release\bundle\nsis\BeamPop_0.1.0_x64-setup.exe`
-- MSI インストーラー（`.msi`）: `desktop\src-tauri\target\release\bundle\msi\BeamPop_0.1.0_x64_en-US.msi`
+- NSIS インストーラー（`.exe`、配布に最も推奨）: `desktop\src-tauri\target\release\bundle\nsis\BeamPop_<version>_x64-setup.exe`
+- MSI インストーラー（`.msi`）: `desktop\src-tauri\target\release\bundle\msi\BeamPop_<version>_x64_en-US.msi`
 - 実行バイナリ単体: `desktop\src-tauri\target\release\beampop.exe`（単体配布する場合は同一フォルダに `resources\server\` を同梱してください。通常は **NSIS `.exe` インストーラー** の利用を推奨します）
 
 ---
@@ -226,14 +231,18 @@ npx tauri signer generate -w ~/.tauri/beampop.key
 
 ## エンドポイント仕様
 
-| Method / Protocol | Path | 説明 |
-| --- | --- | --- |
-| `GET` | `/` | 学生用コントローラー HTML (`student.html`) を配信 |
-| `GET` | `/api/info` | `ip`, `port`, `url`, `ws_host_url`, `student_count`, `host_count` を JSON 返却 |
-| `GET` / `POST` | `/api/config` | リアクション一覧（絵文字・画像・テキスト）および自由テキスト許可設定の取得・更新（更新時は全クライアントへ即時ブロードキャスト） |
-| `GET` | `/api/health` | ヘルスチェック (`{"status":"ok"}`) |
-| `WS` | `/ws/student` | 学生からのリアクション送信 (`{"type":"reaction","id":"..."}`) および自由テキスト送信 (`{"type":"text","text":"..."}`) |
-| `WS` | `/ws/host` | 講師オーバーレイへのリアクション・テキスト・参加人数 (`{"type":"stats","student_count":N}`) 配信 |
+「講師専用」のエンドポイントは、講師 PC 自身（ループバック）から、かつ Tauri の WebView または localhost の Origin からのアクセスのみ受け付けます。LAN 内の学生端末や、講師 PC のブラウザで開いた外部サイトからは `403` になります。
+
+| Method / Protocol | Path | アクセス | 説明 |
+| --- | --- | --- | --- |
+| `GET` | `/` | 全員 | 学生用コントローラー HTML (`student.html`) を配信 |
+| `GET` | `/api/health` | 全員 | ヘルスチェック (`{"status":"ok"}`) |
+| `WS` | `/ws/student` | 全員 | 学生からのリアクション送信 (`{"type":"reaction","id":"..."}`) および自由テキスト送信 (`{"type":"text","text":"..."}`)。接続ごとにレート制限あり |
+| `GET` | `/api/info` | 講師専用 | `ip`, `port`, `url`, `ws_host_url`, `student_count`, `host_count` を JSON 返却 |
+| `GET` / `POST` | `/api/config` | 講師専用 | リアクション一覧（絵文字・画像・テキスト）および自由テキスト許可設定の取得・更新（更新時は全クライアントへ即時ブロードキャスト） |
+| `GET` / `DELETE` | `/api/logs` | 講師専用 | セッションログ（IP 付き）の取得・画面上ログのクリア |
+| `GET` | `/api/logs/csv` | 講師専用 | セッションログの CSV エクスポート |
+| `WS` | `/ws/host` | 講師専用 | 講師オーバーレイへのリアクション・テキスト・参加人数 (`{"type":"stats","student_count":N}`)・設定の配信 |
 
 ---
 

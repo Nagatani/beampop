@@ -362,17 +362,9 @@
       let lastTextSentAt = 0;
       let sentCount = 0;
 
-      let currentConfig = {
-        reactions: [
-          { id: "clap", label: "拍手", kind: "emoji", value: "👏" },
-          { id: "idea", label: "なるほど", kind: "emoji", value: "💡" },
-          { id: "question", label: "質問・むずかしい", kind: "emoji", value: "❓" },
-          { id: "fire", label: "熱い", kind: "emoji", value: "🔥" },
-          { id: "good", label: "いいね", kind: "emoji", value: "👍" }
-        ],
-        allow_text: true,
-        max_text_length: 40
-      };
+      // Reactions come from the server's "config" message right after connecting,
+      // so the server stays the single source of truth for the default set.
+      let currentConfig = { reactions: [], allow_text: false, max_text_length: 40 };
 
       function setStatus(state, label) {
         statusEl.className = `status ${state}`;

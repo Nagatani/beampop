@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -33,6 +33,7 @@ const SIGKILL: i32 = 9;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const MAX_APP_LOG_LINES: usize = 600;
+const MAX_APP_LOG_FILE_BYTES: u64 = 5 * 1024 * 1024;
 const DEFAULT_SERVER_PORT: u16 = 4000;
 const MAX_PORT_ATTEMPTS: u16 = 100;
 
@@ -82,9 +83,14 @@ struct UpdateProgressPayload {
     total: Option<u64>,
 }
 
+struct AppLogFile {
+    path: PathBuf,
+    file: File,
+}
+
 struct AppLogState {
     lines: Mutex<VecDeque<String>>,
-    log_file: Mutex<Option<PathBuf>>,
+    log_file: Mutex<Option<AppLogFile>>,
 }
 
 impl AppLogState {
@@ -95,37 +101,48 @@ impl AppLogState {
         }
     }
 
-    fn set_log_file(&self, path: PathBuf) {
-        if let Ok(mut guard) = self.log_file.lock() {
-            *guard = Some(path);
+    /// Opens the runtime log once for appending. A log that has grown past
+    /// `MAX_APP_LOG_FILE_BYTES` is rotated to `<name>.1` first, so the file
+    /// cannot grow without bound across sessions.
+    fn set_log_file(&self, path: PathBuf) -> std::io::Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
         }
+        if std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) > MAX_APP_LOG_FILE_BYTES {
+            let mut rotated = path.clone().into_os_string();
+            rotated.push(".1");
+            // std::fs::rename already replaces an existing destination (also on Windows);
+            // removing it first is just defensive and keeps rotation best-effort.
+            let _ = std::fs::remove_file(&rotated);
+            let _ = std::fs::rename(&path, &rotated);
+        }
+        let file = OpenOptions::new().create(true).append(true).open(&path)?;
+        if let Ok(mut guard) = self.log_file.lock() {
+            *guard = Some(AppLogFile { path, file });
+        }
+        Ok(())
     }
 
     fn get_log_file(&self) -> String {
         self.log_file
             .lock()
             .ok()
-            .and_then(|g| g.as_ref().map(|p| p.to_string_lossy().to_string()))
+            .and_then(|g| g.as_ref().map(|f| f.path.to_string_lossy().to_string()))
             .unwrap_or_default()
     }
 
     fn push(&self, line: String) {
+        if let Ok(mut guard) = self.log_file.lock() {
+            if let Some(log) = guard.as_mut() {
+                let _ = writeln!(log.file, "{line}");
+            }
+        }
+
         if let Ok(mut guard) = self.lines.lock() {
             if guard.len() >= MAX_APP_LOG_LINES {
                 guard.pop_front();
             }
-            guard.push_back(line.clone());
-        }
-
-        if let Ok(guard) = self.log_file.lock() {
-            if let Some(ref path) = *guard {
-                if let Some(parent) = path.parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
-                    let _ = writeln!(file, "{line}");
-                }
-            }
+            guard.push_back(line);
         }
     }
 
@@ -143,15 +160,32 @@ impl AppLogState {
     }
 }
 
+/// UTC timestamp such as `2026-12-14 02:15:00Z` (no date/time crate needed).
 fn format_timestamp() -> String {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
+    let (year, month, day) = civil_from_days((secs / 86_400) as i64);
     let s = secs % 60;
     let m = (secs / 60) % 60;
     let h = (secs / 3600) % 24;
-    format!("{h:02}:{m:02}:{s:02}Z")
+    format!("{year:04}-{month:02}-{day:02} {h:02}:{m:02}:{s:02}Z")
+}
+
+/// Converts days since 1970-01-01 into a (year, month, day) civil date
+/// (Howard Hinnant's `civil_from_days` algorithm).
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    (year, month, day)
 }
 
 fn log_app(app: &AppHandle, level: &str, message: impl AsRef<str>) {
@@ -179,8 +213,6 @@ fn normalize_path(path: &Path) -> PathBuf {
 
 struct ManagedServer {
     child: Child,
-    #[allow(dead_code)]
-    release_bin: Option<PathBuf>,
 }
 
 struct ServerState {
@@ -1100,64 +1132,38 @@ fn configure_overlay_window(app: &AppHandle) -> Result<(), Box<dyn std::error::E
     Ok(())
 }
 
+/// Global shortcuts: (key, frontend event, description used in warnings).
+/// Each is registered as Ctrl+Shift+<key>, plus Cmd+Shift+<key> on macOS.
+const GLOBAL_SHORTCUTS: [(Code, &str, &str); 3] = [
+    (Code::KeyH, "toggle-hud", "HUD"),
+    (Code::KeyS, "toggle-settings", "settings"),
+    (Code::KeyL, "toggle-logs", "logs"),
+];
+
 fn register_global_shortcuts(app: &AppHandle) {
-    let hud_shortcuts = [
-        #[cfg(target_os = "macos")]
-        Shortcut::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::KeyH),
-        Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyH),
-    ];
-
-    for shortcut in hud_shortcuts {
-        if let Err(err) = app.global_shortcut().on_shortcut(shortcut, |app, _sc, event| {
-            if event.state() == ShortcutState::Pressed {
-                let _ = app.emit("toggle-hud", ());
-            }
-        }) {
-            log_app(
-                app,
-                "WARN",
-                format!("Failed to register HUD shortcut {shortcut}: {err}"),
-            );
-        }
+    let mut modifier_sets = vec![Modifiers::CONTROL | Modifiers::SHIFT];
+    #[cfg(target_os = "macos")]
+    {
+        modifier_sets.insert(0, Modifiers::SUPER | Modifiers::SHIFT);
     }
 
-    let settings_shortcuts = [
-        #[cfg(target_os = "macos")]
-        Shortcut::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::KeyS),
-        Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyS),
-    ];
-
-    for shortcut in settings_shortcuts {
-        if let Err(err) = app.global_shortcut().on_shortcut(shortcut, |app, _sc, event| {
-            if event.state() == ShortcutState::Pressed {
-                let _ = app.emit("toggle-settings", ());
+    for (code, event_name, description) in GLOBAL_SHORTCUTS {
+        for &modifiers in &modifier_sets {
+            let shortcut = Shortcut::new(Some(modifiers), code);
+            let result = app
+                .global_shortcut()
+                .on_shortcut(shortcut, move |app, _sc, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        let _ = app.emit(event_name, ());
+                    }
+                });
+            if let Err(err) = result {
+                log_app(
+                    app,
+                    "WARN",
+                    format!("Failed to register {description} shortcut {shortcut}: {err}"),
+                );
             }
-        }) {
-            log_app(
-                app,
-                "WARN",
-                format!("Failed to register settings shortcut {shortcut}: {err}"),
-            );
-        }
-    }
-
-    let logs_shortcuts = [
-        #[cfg(target_os = "macos")]
-        Shortcut::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::KeyL),
-        Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyL),
-    ];
-
-    for shortcut in logs_shortcuts {
-        if let Err(err) = app.global_shortcut().on_shortcut(shortcut, |app, _sc, event| {
-            if event.state() == ShortcutState::Pressed {
-                let _ = app.emit("toggle-logs", ());
-            }
-        }) {
-            log_app(
-                app,
-                "WARN",
-                format!("Failed to register logs shortcut {shortcut}: {err}"),
-            );
         }
     }
 }
@@ -1279,6 +1285,33 @@ fn attach_output_loggers(app: &AppHandle, child: &mut Child) {
     }
 }
 
+/// Builds a server command with the environment and stdio shared by the bundled
+/// release and the `mix run` development fallback. On Unix the child gets its own
+/// process group so shutdown can signal the release shell and every BEAM
+/// descendant at once; on Windows no console window is opened.
+fn server_command(program: &Path, cwd: &Path, log_dir: &Path, port: u16) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.current_dir(cwd)
+        .env("BEAMPOP_PORT", port.to_string())
+        .env("BEAMPOP_PARENT_PID", std::process::id().to_string())
+        .env("BEAMPOP_LOG_DIR", log_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    #[cfg(target_os = "windows")]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    #[cfg(unix)]
+    {
+        cmd.process_group(0);
+    }
+
+    cmd
+}
+
 fn spawn_release(bin: &Path, log_dir: &Path, tmp_dir: &Path, port: u16) -> std::io::Result<Child> {
     let bin = normalize_path(bin);
     let release_root = bin
@@ -1286,93 +1319,31 @@ fn spawn_release(bin: &Path, log_dir: &Path, tmp_dir: &Path, port: u16) -> std::
         .and_then(|p| p.parent())
         .map(normalize_path)
         .unwrap_or_else(|| normalize_path(log_dir));
-    let port_str = port.to_string();
-    let parent_pid = std::process::id().to_string();
 
-    #[cfg(target_os = "windows")]
-    {
-        // On Windows, invoke the .bat directly (Rust's std::process::Command safely quotes
-        // .bat/.cmd arguments via cmd.exe) and disable Erlang distribution (`epmd`) so
-        // firewalls/permissions never block local startup.
-        Command::new(&bin)
-            .arg("start")
-            .current_dir(&release_root)
-            .env("BEAMPOP_PORT", &port_str)
-            .env("BEAMPOP_PARENT_PID", &parent_pid)
-            .env("BEAMPOP_LOG_DIR", log_dir)
-            .env("RELEASE_DISTRIBUTION", "none")
-            .env("RELEASE_TMP", tmp_dir)
-            .creation_flags(CREATE_NO_WINDOW)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let mut cmd = Command::new(&bin);
-        cmd.arg("start")
-            .current_dir(&release_root)
-            .env("BEAMPOP_PORT", &port_str)
-            .env("BEAMPOP_PARENT_PID", &parent_pid)
-            .env("BEAMPOP_LOG_DIR", log_dir)
-            .env("RELEASE_DISTRIBUTION", "none")
-            .env("RELEASE_TMP", tmp_dir)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-
-        #[cfg(unix)]
-        {
-            // Place the release shell and all BEAM descendants in their own process group
-            // so shutdown cleanly signals the whole group at once.
-            cmd.process_group(0);
-        }
-
-        cmd.spawn()
-    }
+    // On Windows the .bat is invoked directly (std::process::Command quotes .bat/.cmd
+    // arguments safely via cmd.exe). Erlang distribution (epmd) is disabled so
+    // firewalls/permissions never block local startup.
+    server_command(&bin, &release_root, log_dir, port)
+        .arg("start")
+        .env("RELEASE_DISTRIBUTION", "none")
+        .env("RELEASE_TMP", tmp_dir)
+        .spawn()
 }
 
 fn spawn_dev_mix(server_dir: &Path, log_dir: &Path, port: u16) -> std::io::Result<Child> {
     let server_dir = normalize_path(server_dir);
-    let port_str = port.to_string();
-    let parent_pid = std::process::id().to_string();
 
     #[cfg(target_os = "windows")]
-    {
-        Command::new("cmd")
-            .args(["/C", "mix", "run", "--no-halt"])
-            .current_dir(&server_dir)
-            .env("BEAMPOP_PORT", &port_str)
-            .env("BEAMPOP_PARENT_PID", &parent_pid)
-            .env("BEAMPOP_LOG_DIR", log_dir)
-            .creation_flags(CREATE_NO_WINDOW)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-    }
+    let mut cmd = {
+        let mut cmd = server_command(Path::new("cmd"), &server_dir, log_dir, port);
+        cmd.args(["/C", "mix"]);
+        cmd
+    };
 
     #[cfg(not(target_os = "windows"))]
-    {
-        let mut cmd = Command::new("mix");
-        cmd.args(["run", "--no-halt"])
-            .current_dir(&server_dir)
-            .env("BEAMPOP_PORT", &port_str)
-            .env("BEAMPOP_PARENT_PID", &parent_pid)
-            .env("BEAMPOP_LOG_DIR", log_dir)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+    let mut cmd = server_command(Path::new("mix"), &server_dir, log_dir, port);
 
-        #[cfg(unix)]
-        {
-            cmd.process_group(0);
-        }
-
-        cmd.spawn()
-    }
+    cmd.args(["run", "--no-halt"]).spawn()
 }
 
 fn start_elixir_server(app: &AppHandle) -> Option<ManagedServer> {
@@ -1431,10 +1402,7 @@ fn start_elixir_server(app: &AppHandle) -> Option<ManagedServer> {
                     ),
                 );
                 attach_output_loggers(app, &mut child);
-                return Some(ManagedServer {
-                    child,
-                    release_bin: Some(bin),
-                });
+                return Some(ManagedServer { child });
             }
             Err(err) => {
                 log_app(
@@ -1473,10 +1441,7 @@ fn start_elixir_server(app: &AppHandle) -> Option<ManagedServer> {
                     ),
                 );
                 attach_output_loggers(app, &mut child);
-                return Some(ManagedServer {
-                    child,
-                    release_bin: None,
-                });
+                return Some(ManagedServer { child });
             }
             Err(err) => {
                 log_app(
@@ -1521,7 +1486,9 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle();
             let log_file = resolve_log_dir(handle).join("app-runtime.log");
-            app.state::<AppLogState>().set_log_file(log_file.clone());
+            if let Err(err) = app.state::<AppLogState>().set_log_file(log_file.clone()) {
+                eprintln!("[BeamPop] Failed to open runtime log {}: {err}", log_file.display());
+            }
             log_app(
                 handle,
                 "INFO",
@@ -1552,4 +1519,16 @@ pub fn run() {
         }
         _ => {}
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::civil_from_days;
+
+    #[test]
+    fn civil_from_days_matches_known_dates() {
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(11_016), (2000, 2, 29));
+        assert_eq!(civil_from_days(20_801), (2026, 12, 14));
+    }
 }

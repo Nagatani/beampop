@@ -1,4 +1,13 @@
 (() => {
+  // Tauri bridge (absent when index.html is previewed in a normal browser).
+  const tauriCore = window.__TAURI__?.core;
+  const isTauri = typeof tauriCore?.invoke === "function";
+
+  function invoke(cmd, args) {
+    if (!isTauri) return Promise.reject(new Error("Tauri is not available"));
+    return tauriCore.invoke(cmd, args);
+  }
+
   let activePort = 4000;
   let apiBase = "http://127.0.0.1:4000";
   const MAX_ACTIVE_REACTIONS = 120;
@@ -450,8 +459,7 @@
   }
 
   async function setClickThrough(ignore) {
-    const invoke = window.__TAURI__?.core?.invoke;
-    if (typeof invoke === "function") {
+    if (isTauri) {
       try {
         await invoke("set_click_through", { ignore });
       } catch (_err) {
@@ -462,10 +470,9 @@
 
   async function refreshMonitorList() {
     if (!monitorSelectEl) return;
-    const invoke = window.__TAURI__?.core?.invoke;
     monitorSelectEl.innerHTML = "";
 
-    if (typeof invoke !== "function") {
+    if (!isTauri) {
       const opt = document.createElement("option");
       opt.value = "primary";
       opt.textContent = "プライマリディスプレイ（ブラウザプレビュー）";
@@ -498,8 +505,7 @@
   }
 
   async function applySelectedMonitor(targetId, silent = false) {
-    const invoke = window.__TAURI__?.core?.invoke;
-    if (typeof invoke !== "function" || !targetId) return;
+    if (!isTauri || !targetId) return;
     try {
       const moved = await invoke("set_monitor", { targetId });
       localStorage.setItem(MONITOR_STORAGE_KEY, moved.id);
@@ -806,7 +812,7 @@
 
   function spawnReaction(msg) {
     const kind = msg.kind || "emoji";
-    const value = msg.value || msg.emoji || "";
+    const value = msg.value || "";
     if (!value) return;
 
     const el = document.createElement("div");
@@ -1349,8 +1355,7 @@
       const match = disp.match(/filename="([^"]+)"/);
       const filename = match ? match[1] : `beampop-logs-${Date.now()}.csv`;
 
-      const invoke = window.__TAURI__?.core?.invoke;
-      if (typeof invoke === "function") {
+      if (isTauri) {
         const savedPath = await invoke("export_logs_csv", { filename, content: csvText });
         showToast(`CSVを保存しました: ${savedPath}`);
         if (logsMetaBarEl) {
@@ -1376,8 +1381,7 @@
   }
 
   async function openLogDir() {
-    const invoke = window.__TAURI__?.core?.invoke;
-    if (typeof invoke !== "function") {
+    if (!isTauri) {
       showToast("フォルダを開く機能はデスクトップアプリ内で利用できます", true);
       return;
     }
@@ -1462,8 +1466,7 @@
   }
 
   async function syncServerPort() {
-    const invoke = window.__TAURI__?.core?.invoke;
-    if (typeof invoke !== "function") return;
+    if (!isTauri) return;
     try {
       const port = await invoke("get_server_port");
       applyServerPort(port);
@@ -1527,8 +1530,7 @@
   }
 
   async function fetchAppLogs() {
-    const invoke = window.__TAURI__?.core?.invoke;
-    if (typeof invoke !== "function") return;
+    if (!isTauri) return;
     try {
       const payload = await invoke("get_app_logs");
       if (payload && Array.isArray(payload.lines)) {
@@ -1561,8 +1563,7 @@
   }
 
   async function restartBackendServer() {
-    const invoke = window.__TAURI__?.core?.invoke;
-    if (typeof invoke !== "function") return;
+    if (!isTauri) return;
     serverOnline = false;
     updateSystemStatusBadge();
     try {
@@ -1596,8 +1597,7 @@
     }
     if (systemClearBtn) {
       systemClearBtn.addEventListener("click", async () => {
-        const invoke = window.__TAURI__?.core?.invoke;
-        if (typeof invoke === "function") {
+        if (isTauri) {
           await invoke("clear_app_logs").catch(() => {});
         }
         systemLogLines = [];
@@ -1607,8 +1607,7 @@
   }
 
   async function loadAppVersion() {
-    const invoke = window.__TAURI__?.core?.invoke;
-    if (typeof invoke !== "function" || !appVersionLabelEl) return;
+    if (!isTauri || !appVersionLabelEl) return;
     try {
       const ver = await invoke("get_app_version");
       if (ver) appVersionLabelEl.textContent = `v${ver}`;
@@ -1624,8 +1623,7 @@
   }
 
   async function runUpdateCheck(silent = false) {
-    const invoke = window.__TAURI__?.core?.invoke;
-    if (typeof invoke !== "function") {
+    if (!isTauri) {
       if (!silent) setUpdateStatus("アップデート機能はデスクトップアプリ内で利用できます");
       return;
     }
@@ -1668,8 +1666,7 @@
   }
 
   async function runInstallUpdate() {
-    const invoke = window.__TAURI__?.core?.invoke;
-    if (typeof invoke !== "function") return;
+    if (!isTauri) return;
 
     if (checkUpdateBtn) checkUpdateBtn.disabled = true;
     if (installUpdateBtn) installUpdateBtn.disabled = true;
@@ -1827,16 +1824,32 @@
     clearInterval(pingTimer);
     setWsState("");
 
+    // Retire any previous socket so its late "close" event can't schedule a
+    // second, parallel connection (e.g. after a server port change).
+    const previous = ws;
+    ws = null;
+    if (previous && previous.readyState <= WebSocket.OPEN) {
+      try { previous.close(); } catch (_err) {}
+    }
+
+    let socket;
     try {
-      ws = new WebSocket(wsUrl);
+      socket = new WebSocket(wsUrl);
     } catch (_err) {
       scheduleReconnect();
       return;
     }
+    ws = socket;
 
-    ws.addEventListener("open", () => {
+    socket.addEventListener("open", () => {
+      if (ws !== socket) return;
       reconnectDelay = 1000;
       setWsState("connected");
+      // The server keeps its config in memory only, so it falls back to the
+      // defaults whenever it restarts. Re-push the instructor's saved config on
+      // every (re)connection, then refresh the log view from the server.
+      pushSavedConfig();
+      fetchLogs();
       pingTimer = setInterval(() => {
         if (ws && ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: "ping" }));
@@ -1844,7 +1857,8 @@
       }, 25000);
     });
 
-    ws.addEventListener("message", (event) => {
+    socket.addEventListener("message", (event) => {
+      if (ws !== socket) return;
       try {
         const msg = JSON.parse(event.data);
         if (msg.type === "reaction") {
@@ -1852,7 +1866,7 @@
           const content =
             msg.kind === "image"
               ? (msg.label ? `[画像] ${msg.label}` : "[画像]")
-              : (msg.value || msg.emoji || "");
+              : (msg.value || "");
           pushLiveLog({
             id: msg.id,
             timestamp: msg.timestamp || Date.now(),
@@ -1883,14 +1897,15 @@
       }
     });
 
-    ws.addEventListener("close", () => {
+    socket.addEventListener("close", () => {
+      if (ws !== socket) return;
       clearInterval(pingTimer);
       setWsState("disconnected");
       scheduleReconnect();
     });
 
-    ws.addEventListener("error", () => {
-      if (ws) ws.close();
+    socket.addEventListener("error", () => {
+      socket.close();
     });
   }
 
@@ -1900,8 +1915,21 @@
       reconnectDelay = Math.min(reconnectDelay * 1.5, 5000);
       await fetchServerInfo();
       connectWebSocket();
-    fetchLogs();
     }, reconnectDelay);
+  }
+
+  async function pushSavedConfig() {
+    const saved = loadSavedConfig();
+    if (!saved) return;
+    try {
+      const synced = await syncConfigToServer(saved);
+      // Don't clobber unsaved edits in an open settings editor.
+      if (!settingsOpen) {
+        draftConfig = cloneConfig(synced);
+      }
+    } catch (_err) {
+      // Server keeps its defaults if sync fails; the next reconnect retries.
+    }
   }
 
   function setupShortcuts() {
@@ -2032,19 +2060,7 @@
       }
     }
 
-    // Push persisted instructor customization to the local server on startup
-    const saved = loadSavedConfig();
-    if (saved) {
-      try {
-        const synced = await syncConfigToServer(saved);
-        draftConfig = cloneConfig(synced);
-      } catch (_err) {
-        // Keep defaults if sync fails
-      }
-    }
-
     connectWebSocket();
-    fetchLogs();
 
     setInterval(() => {
       fetchServerInfo();

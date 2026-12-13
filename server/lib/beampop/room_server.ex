@@ -53,14 +53,8 @@ defmodule Beampop.RoomServer do
     GenServer.call(__MODULE__, {:update_config, new_config})
   end
 
-  @spec broadcast_reaction(map() | String.t(), String.t()) :: :ok
-  def broadcast_reaction(reaction_or_emoji, ip \\ "local")
-
-  def broadcast_reaction(emoji, ip) when is_binary(emoji) do
-    broadcast_reaction(%{"kind" => "emoji", "value" => emoji}, ip)
-  end
-
-  def broadcast_reaction(reaction, ip) when is_map(reaction) do
+  @spec broadcast_reaction(map(), String.t()) :: :ok
+  def broadcast_reaction(reaction, ip \\ "local") when is_map(reaction) do
     GenServer.cast(__MODULE__, {:broadcast_reaction, reaction, normalize_ip(ip)})
   end
 
@@ -195,50 +189,24 @@ defmodule Beampop.RoomServer do
   @impl true
   def handle_cast({:broadcast_reaction, reaction, ip}, state) do
     kind = Map.get(reaction, "kind", "emoji")
-    value = Map.get(reaction, "value") || Map.get(reaction, "emoji") || ""
+    value = Map.get(reaction, "value", "")
     label = Map.get(reaction, "label", "")
 
     if is_binary(value) and value != "" do
-      id = System.unique_integer([:positive])
-      ts_ms = System.system_time(:millisecond)
-      ts_iso = format_local_timestamp()
-
-      payload = %{
-        type: "reaction",
-        kind: kind,
-        value: value,
-        emoji: if(kind == "emoji", do: value, else: nil),
-        label: label,
-        ip: ip,
-        id: id,
-        timestamp: ts_ms,
-        timestamp_iso: ts_iso
-      }
-
-      Enum.each(Map.keys(state.hosts), fn host_pid ->
-        send(host_pid, {:send_json, payload})
-      end)
-
       log_content =
-        if kind == "image" do
-          if label != "", do: "[画像] #{label}", else: "[画像]"
-        else
-          value
+        cond do
+          kind != "image" -> value
+          label != "" -> "[画像] #{label}"
+          true -> "[画像]"
         end
 
-      entry = %{
-        id: id,
-        timestamp: ts_ms,
-        timestamp_iso: ts_iso,
-        type: "reaction",
-        kind: kind,
-        label: label,
-        content: log_content,
-        ip: ip
-      }
-
-      new_state = append_log(state, entry)
-      {:noreply, new_state}
+      {:noreply,
+       publish_event(
+         state,
+         ip,
+         %{type: "reaction", kind: kind, value: value, label: label},
+         %{type: "reaction", kind: kind, label: label, content: log_content}
+       )}
     else
       {:noreply, state}
     end
@@ -255,36 +223,13 @@ defmodule Beampop.RoomServer do
       |> String.slice(0, max_len)
 
     if clean_text != "" do
-      id = System.unique_integer([:positive])
-      ts_ms = System.system_time(:millisecond)
-      ts_iso = format_local_timestamp()
-
-      payload = %{
-        type: "text",
-        text: clean_text,
-        ip: ip,
-        id: id,
-        timestamp: ts_ms,
-        timestamp_iso: ts_iso
-      }
-
-      Enum.each(Map.keys(state.hosts), fn host_pid ->
-        send(host_pid, {:send_json, payload})
-      end)
-
-      entry = %{
-        id: id,
-        timestamp: ts_ms,
-        timestamp_iso: ts_iso,
-        type: "text",
-        kind: "comment",
-        label: "コメント",
-        content: clean_text,
-        ip: ip
-      }
-
-      new_state = append_log(state, entry)
-      {:noreply, new_state}
+      {:noreply,
+       publish_event(
+         state,
+         ip,
+         %{type: "text", text: clean_text},
+         %{type: "text", kind: "comment", label: "コメント", content: clean_text}
+       )}
     else
       {:noreply, state}
     end
@@ -306,30 +251,33 @@ defmodule Beampop.RoomServer do
     end
   end
 
-  defp broadcast_stats(state) do
-    payload = %{
-      type: "stats",
-      student_count: map_size(state.students)
+  # Stamps an event with id/timestamps, pushes it to every host overlay and
+  # appends the corresponding entry to the session log.
+  defp publish_event(state, ip, payload, log_fields) do
+    meta = %{
+      id: System.unique_integer([:positive]),
+      timestamp: System.system_time(:millisecond),
+      timestamp_iso: format_local_timestamp(),
+      ip: ip
     }
 
-    Enum.each(Map.keys(state.hosts), fn host_pid ->
-      send(host_pid, {:send_json, payload})
-    end)
+    send_to(Map.keys(state.hosts), Map.merge(payload, meta))
+    append_log(state, Map.merge(log_fields, meta))
+  end
+
+  defp broadcast_stats(state) do
+    send_to(Map.keys(state.hosts), %{type: "stats", student_count: map_size(state.students)})
   end
 
   defp broadcast_config(state) do
-    payload = %{
+    send_to(Map.keys(state.hosts) ++ Map.keys(state.students), %{
       type: "config",
       config: state.config
-    }
+    })
+  end
 
-    Enum.each(Map.keys(state.hosts), fn host_pid ->
-      send(host_pid, {:send_json, payload})
-    end)
-
-    Enum.each(Map.keys(state.students), fn student_pid ->
-      send(student_pid, {:send_json, payload})
-    end)
+  defp send_to(pids, payload) do
+    Enum.each(pids, &send(&1, {:send_json, payload}))
   end
 
   defp sanitize_config(raw) when is_map(raw) do
@@ -421,7 +369,11 @@ defmodule Beampop.RoomServer do
     case File.mkdir_p(dir) do
       :ok ->
         {{y, m, d}, {hh, mm, ss}} = :calendar.local_time()
-        stamp = :io_lib.format("~4..0B-~2..0B-~2..0B_~2..0B~2..0B~2..0B", [y, m, d, hh, mm, ss]) |> IO.iodata_to_binary()
+
+        stamp =
+          :io_lib.format("~4..0B-~2..0B-~2..0B_~2..0B~2..0B~2..0B", [y, m, d, hh, mm, ss])
+          |> IO.iodata_to_binary()
+
         file_path = Path.join(dir, "beampop_#{stamp}.csv")
 
         case File.write(file_path, [@csv_bom, @csv_header]) do
@@ -446,13 +398,18 @@ defmodule Beampop.RoomServer do
         dir
 
       _ ->
-        base = System.user_home() || File.cwd!()
-        Path.join([base, "Documents", "BeamPop", "logs"])
+        Application.get_env(:beampop, :log_dir) || default_log_dir()
     end
+  end
+
+  defp default_log_dir do
+    base = System.user_home() || File.cwd!()
+    Path.join([base, "Documents", "BeamPop", "logs"])
   end
 
   defp format_local_timestamp do
     {{y, m, d}, {hh, mm, ss}} = :calendar.local_time()
+
     :io_lib.format("~4..0B-~2..0B-~2..0B ~2..0B:~2..0B:~2..0B", [y, m, d, hh, mm, ss])
     |> IO.iodata_to_binary()
   end
