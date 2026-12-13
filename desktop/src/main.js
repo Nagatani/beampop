@@ -10,60 +10,21 @@
 
   let activePort = 4000;
   let apiBase = "http://127.0.0.1:4000";
-  const MAX_ACTIVE_REACTIONS = 120;
-  const STORAGE_KEY = "beampop.config.v1";
-  const HUD_STORAGE_KEY = "beampop.hud.v1";
-  const DISPLAY_STORAGE_KEY = "beampop.display.v1";
-  const MONITOR_STORAGE_KEY = "beampop.monitor.v1";
 
-  const DISPLAY_STYLES = ["float", "fall-pile", "corners", "horizontal", "fountain", "random-pop"];
-
-  const DEFAULT_DISPLAY_SETTINGS = {
-    style: "float",
-    floatHeightVh: 95,
-    pileStaySec: 6,
-    popDurationSec: 3,
-    horizontalBand: "all",
-    speed: "normal"
-  };
-
-  const SPEED_MULTIPLIERS = {
-    slow: 1.45,
-    normal: 1.0,
-    fast: 0.65
-  };
-
-  const HUD_POS_LABELS = {
-    "top-left": "左上",
-    "top-right": "右上",
-    "bottom-left": "左下",
-    "bottom-right": "右下"
-  };
-
-  const DEFAULT_HUD_SETTINGS = {
-    mode: "qr",
-    lastVisibleMode: "qr",
-    position: "top-right",
-    customPos: null
-  };
-
-  const PRESET_EMOJIS = [
-    "🎉", "✨", "💖", "🚀", "🌟", "🙌", "😮", "😂",
-    "🙋‍♂️", "👀", "💯", "🥳", "🫶", "⚡", "🤔", "👏",
-    "💡", "❓", "🔥", "👍"
-  ];
-
-  const DEFAULT_CONFIG = {
-    reactions: [
-      { id: "clap", label: "拍手", kind: "emoji", value: "👏" },
-      { id: "idea", label: "なるほど", kind: "emoji", value: "💡" },
-      { id: "question", label: "質問・むずかしい", kind: "emoji", value: "❓" },
-      { id: "fire", label: "熱い", kind: "emoji", value: "🔥" },
-      { id: "good", label: "いいね", kind: "emoji", value: "👍" }
-    ],
-    allow_text: true,
-    max_text_length: 40
-  };
+  const {
+    MONITOR_STORAGE_KEY,
+    DISPLAY_STYLES,
+    DEFAULT_DISPLAY_SETTINGS,
+    HUD_POS_LABELS,
+    DEFAULT_HUD_SETTINGS,
+    PRESET_EMOJIS,
+    DEFAULT_CONFIG,
+    cloneConfig,
+    loadDisplaySettings,
+    loadHudSettings,
+    loadSavedConfig,
+    persistConfig
+  } = window.BeamPopStore;
 
   // Overlay & HUD elements
   const stageEl = document.getElementById("reaction-stage");
@@ -183,44 +144,12 @@
   let hudSettings = loadHudSettings();
   let displaySettings = loadDisplaySettings();
 
-  function cloneConfig(cfg) {
-    return JSON.parse(JSON.stringify(cfg));
-  }
-
-  function loadDisplaySettings() {
-    try {
-      const raw = localStorage.getItem(DISPLAY_STORAGE_KEY);
-      if (!raw) return { ...DEFAULT_DISPLAY_SETTINGS };
-      const parsed = JSON.parse(raw);
-      const style = DISPLAY_STYLES.includes(parsed?.style) ? parsed.style : "float";
-      const floatHeightVh = Number.isFinite(parsed?.floatHeightVh)
-        ? Math.min(95, Math.max(15, Math.round(parsed.floatHeightVh)))
-        : 95;
-      const pileStaySec = Number.isFinite(parsed?.pileStaySec)
-        ? Math.min(30, Math.max(1, Math.round(parsed.pileStaySec)))
-        : 6;
-      const popDurationSec = Number.isFinite(parsed?.popDurationSec)
-        ? Math.min(10, Math.max(1.5, Math.round(parsed.popDurationSec * 2) / 2))
-        : 3;
-      const horizontalBand = ["all", "top", "bottom"].includes(parsed?.horizontalBand)
-        ? parsed.horizontalBand
-        : "all";
-      const speed = ["slow", "normal", "fast"].includes(parsed?.speed)
-        ? parsed.speed
-        : "normal";
-      return { style, floatHeightVh, pileStaySec, popDurationSec, horizontalBand, speed };
-    } catch (_err) {
-      return { ...DEFAULT_DISPLAY_SETTINGS };
-    }
-  }
-
-  function persistDisplaySettings() {
-    try {
-      localStorage.setItem(DISPLAY_STORAGE_KEY, JSON.stringify(displaySettings));
-    } catch (_err) {
-      // Ignore quota errors
-    }
-  }
+  const persistDisplaySettings = () => window.BeamPopStore.persistDisplaySettings(displaySettings);
+  const persistHudSettings = () => window.BeamPopStore.persistHudSettings(hudSettings);
+  const { spawnReaction, spawnComment } = window.BeamPopOverlay.createOverlay(
+    stageEl,
+    () => displaySettings
+  );
 
   function renderDisplaySettingsControls() {
     if (displayStyleGroupEl) {
@@ -259,43 +188,6 @@
       displaySpeedGroupEl.querySelectorAll("[data-speed]").forEach((btn) => {
         btn.setAttribute("aria-checked", String(btn.dataset.speed === displaySettings.speed));
       });
-    }
-  }
-
-  function loadHudSettings() {
-    try {
-      const raw = localStorage.getItem(HUD_STORAGE_KEY);
-      if (!raw) return { ...DEFAULT_HUD_SETTINGS };
-      const parsed = JSON.parse(raw);
-      const mode = ["qr", "url", "hidden"].includes(parsed?.mode) ? parsed.mode : "qr";
-      const lastVisibleMode = ["qr", "url"].includes(parsed?.lastVisibleMode)
-        ? parsed.lastVisibleMode
-        : (mode === "url" ? "url" : "qr");
-      const position = ["top-left", "top-right", "bottom-left", "bottom-right", "custom"].includes(parsed?.position)
-        ? parsed.position
-        : "top-right";
-      const customPos =
-        parsed?.customPos &&
-        Number.isFinite(parsed.customPos.x) &&
-        Number.isFinite(parsed.customPos.y)
-          ? { x: Math.round(parsed.customPos.x), y: Math.round(parsed.customPos.y) }
-          : null;
-      return {
-        mode,
-        lastVisibleMode,
-        position: position === "custom" && !customPos ? "top-right" : position,
-        customPos
-      };
-    } catch (_err) {
-      return { ...DEFAULT_HUD_SETTINGS };
-    }
-  }
-
-  function persistHudSettings() {
-    try {
-      localStorage.setItem(HUD_STORAGE_KEY, JSON.stringify(hudSettings));
-    } catch (_err) {
-      // Ignore quota errors
     }
   }
 
@@ -434,28 +326,6 @@
       settingsOpen = false;
       settingsBackdropEl.classList.add("hidden");
       await setClickThrough(true);
-    }
-  }
-
-  function loadSavedConfig() {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw);
-      if (parsed && Array.isArray(parsed.reactions) && parsed.reactions.length > 0) {
-        return parsed;
-      }
-    } catch (_err) {
-      // Ignore invalid storage
-    }
-    return null;
-  }
-
-  function persistConfig(cfg) {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
-    } catch (_err) {
-      // Ignore quota errors
     }
   }
 
@@ -630,233 +500,6 @@
     } else {
       setSettingsOpen(true, "logs");
     }
-  }
-
-  // --- Floating overlay renderer ---
-
-  function appendFloatingElement(el, opts = {}) {
-    while (stageEl.childElementCount >= MAX_ACTIVE_REACTIONS) {
-      stageEl.firstElementChild?.remove();
-    }
-
-    const style = displaySettings.style || "float";
-    const speedMult = SPEED_MULTIPLIERS[displaySettings.speed] || 1.0;
-    const minX = opts.minX ?? 6;
-    const maxX = opts.maxX ?? 88;
-    const isWide = Boolean(opts.isWide);
-
-    let removed = false;
-    const cleanup = () => {
-      if (removed) return;
-      removed = true;
-      el.remove();
-    };
-
-    if (style === "fall-pile") {
-      el.classList.add("style-fall-pile");
-      const x = minX + Math.random() * Math.max(1, maxX - minX);
-      const fallDuration = (2.6 + Math.random() * 1.6) * speedMult;
-      const landingBottom = 14 + Math.random() * 54;
-      const estHeight = isWide ? 48 : 68;
-      const pileY = Math.max(40, Math.round(window.innerHeight - landingBottom - estHeight));
-      const swayDir = Math.random() < 0.5 ? -1 : 1;
-      const swayAmp = isWide ? 18 : 34;
-      const swayX = Math.round(swayDir * (swayAmp * (0.55 + Math.random() * 0.7)));
-      const pileX = Math.round(swayX * (0.15 + Math.random() * 0.35));
-      const maxSwayRot = isWide ? 3 : 14;
-      const swayRot = (swayDir * (maxSwayRot * (0.5 + Math.random() * 0.5))).toFixed(1);
-      const maxRot = isWide ? 2.5 : 10;
-      const rot = (-maxRot + Math.random() * (maxRot * 2)).toFixed(1);
-
-      el.style.left = `${x.toFixed(2)}vw`;
-      el.style.setProperty("--fall-duration", `${fallDuration.toFixed(2)}s`);
-      el.style.setProperty("--sway-x", `${swayX}px`);
-      el.style.setProperty("--pile-x", `${pileX}px`);
-      el.style.setProperty("--pile-y", `${pileY}px`);
-      el.style.setProperty("--sway-rot", `${swayRot}deg`);
-      el.style.setProperty("--rot", `${rot}deg`);
-
-      const stayMs = Math.round((displaySettings.pileStaySec || 6) * 1000);
-      const fadeStartMs = Math.round(fallDuration * 1000) + stayMs;
-      setTimeout(() => {
-        if (removed) return;
-        el.classList.add("is-fading");
-      }, fadeStartMs);
-
-      el.addEventListener("animationend", (event) => {
-        if (event.animationName === "beamPileFadeOut") {
-          cleanup();
-        }
-      });
-
-      setTimeout(cleanup, fadeStartMs + 1100);
-      stageEl.appendChild(el);
-      return;
-    }
-
-    if (style === "corners") {
-      el.classList.add("style-corners");
-      const corner = Math.floor(Math.random() * 4); // 0: TL, 1: TR, 2: BL, 3: BR
-      const isLeft = corner === 0 || corner === 2;
-      const isTop = corner === 0 || corner === 1;
-
-      const x = isLeft
-        ? 4 + Math.random() * 14
-        : isWide
-          ? 52 + Math.random() * 16
-          : 74 + Math.random() * 14;
-      const y = isTop
-        ? 5 + Math.random() * 16
-        : 72 + Math.random() * 14;
-
-      const duration = (displaySettings.popDurationSec || 3) + Math.random() * 0.5;
-      const maxRot = isWide ? 3 : 12;
-
-      el.style.left = `${x.toFixed(2)}vw`;
-      el.style.top = `${y.toFixed(2)}vh`;
-      el.style.setProperty("--duration", `${duration.toFixed(2)}s`);
-      el.style.setProperty("--rot-start", `${(-maxRot + Math.random() * (maxRot * 2)).toFixed(1)}deg`);
-      el.style.setProperty("--rot-mid", `${(-maxRot * 0.5 + Math.random() * maxRot).toFixed(1)}deg`);
-      el.style.setProperty("--rot-end", `${(-maxRot * 0.3 + Math.random() * (maxRot * 0.6)).toFixed(1)}deg`);
-
-      el.addEventListener("animationend", (event) => {
-        if (event.animationName === "beamPopLife") cleanup();
-      });
-      setTimeout(cleanup, Math.ceil(duration * 1000) + 400);
-      stageEl.appendChild(el);
-      return;
-    }
-
-    if (style === "horizontal") {
-      el.classList.add("style-horizontal");
-      const band = displaySettings.horizontalBand || "all";
-      const minY = band === "bottom" ? 66 : 7;
-      const maxY = band === "top" ? 28 : 84;
-      const y = minY + Math.random() * Math.max(1, maxY - minY);
-      const baseDur = isWide ? 6.8 : 5.2;
-      const duration = (baseDur + Math.random() * 2.2) * speedMult;
-
-      el.style.top = `${y.toFixed(2)}vh`;
-      el.style.setProperty("--duration", `${duration.toFixed(2)}s`);
-
-      el.addEventListener("animationend", (event) => {
-        if (event.animationName === "beamSlideLeft") cleanup();
-      });
-      setTimeout(cleanup, Math.ceil(duration * 1000) + 500);
-      stageEl.appendChild(el);
-      return;
-    }
-
-    if (style === "fountain") {
-      el.classList.add("style-fountain");
-      const originX = isWide ? 24 + Math.random() * 34 : 28 + Math.random() * 44;
-      const burstX = Math.round((Math.random() - 0.5) * (isWide ? 260 : 480));
-      const burstPeak = 38 + Math.random() * 38;
-      const duration = (2.1 + Math.random() * 0.9) * speedMult;
-      const maxRot = isWide ? 5 : 26;
-      const rot = (-maxRot + Math.random() * (maxRot * 2)).toFixed(1);
-
-      el.style.left = `${originX.toFixed(2)}vw`;
-      el.style.setProperty("--burst-x", `${burstX}px`);
-      el.style.setProperty("--burst-peak", `${burstPeak.toFixed(1)}vh`);
-      el.style.setProperty("--rot", `${rot}deg`);
-      el.style.setProperty("--duration", `${duration.toFixed(2)}s`);
-
-      el.addEventListener("animationend", (event) => {
-        if (event.animationName === "beamFountain") cleanup();
-      });
-      setTimeout(cleanup, Math.ceil(duration * 1000) + 400);
-      stageEl.appendChild(el);
-      return;
-    }
-
-    if (style === "random-pop") {
-      el.classList.add("style-random-pop");
-      const x = minX + Math.random() * Math.max(1, maxX - minX);
-      const y = 10 + Math.random() * 72;
-      const duration = (displaySettings.popDurationSec || 3) + Math.random() * 0.6;
-      const maxRot = isWide ? 3 : 12;
-
-      el.style.left = `${x.toFixed(2)}vw`;
-      el.style.top = `${y.toFixed(2)}vh`;
-      el.style.setProperty("--duration", `${duration.toFixed(2)}s`);
-      el.style.setProperty("--rot-start", `${(-maxRot + Math.random() * (maxRot * 2)).toFixed(1)}deg`);
-      el.style.setProperty("--rot-mid", `${(-maxRot * 0.5 + Math.random() * maxRot).toFixed(1)}deg`);
-      el.style.setProperty("--rot-end", `${(-maxRot * 0.3 + Math.random() * (maxRot * 0.6)).toFixed(1)}deg`);
-
-      el.addEventListener("animationend", (event) => {
-        if (event.animationName === "beamPopLife") cleanup();
-      });
-      setTimeout(cleanup, Math.ceil(duration * 1000) + 400);
-      stageEl.appendChild(el);
-      return;
-    }
-
-    // Default: "float" (springy pop-up from bottom with configurable max height)
-    el.classList.add("style-float");
-    const heightVh = displaySettings.floatHeightVh || 95;
-    const heightScale = 0.55 + 0.45 * (heightVh / 95);
-    const x = minX + Math.random() * Math.max(1, maxX - minX);
-    const duration = ((opts.baseDuration ?? 2.7) + Math.random() * 1.1) * heightScale * speedMult;
-    const maxDrift = isWide ? 14 : (opts.maxDrift ?? 34);
-    const driftDir = Math.random() < 0.5 ? -1 : 1;
-    const driftX = Math.round(driftDir * maxDrift * (0.45 + Math.random() * 0.55));
-    const maxTilt = isWide ? 3 : 14;
-    const popTilt = (-maxTilt + Math.random() * (maxTilt * 2)).toFixed(1);
-
-    el.style.left = `${x.toFixed(2)}vw`;
-    el.style.setProperty("--float-height", `${heightVh}vh`);
-    el.style.setProperty("--duration", `${duration.toFixed(2)}s`);
-    el.style.setProperty("--drift-x", `${driftX}px`);
-    el.style.setProperty("--pop-tilt", `${popTilt}deg`);
-
-    el.addEventListener("animationend", (event) => {
-      if (event.animationName === "beamFloat") {
-        cleanup();
-      }
-    });
-
-    setTimeout(cleanup, Math.ceil(duration * 1000) + 500);
-    stageEl.appendChild(el);
-  }
-
-  function spawnReaction(msg) {
-    const kind = msg.kind || "emoji";
-    const value = msg.value || "";
-    if (!value) return;
-
-    const el = document.createElement("div");
-    el.className = "reaction-item";
-
-    if (kind === "image" && value.startsWith("data:image/")) {
-      el.classList.add("is-image");
-      const img = document.createElement("img");
-      img.src = value;
-      img.alt = msg.label || "";
-      const imgSize = 58 + Math.round(Math.random() * 28);
-      el.style.setProperty("--img-size", `${imgSize}px`);
-      el.appendChild(img);
-      appendFloatingElement(el, { minX: 6, maxX: 86 });
-    } else if (kind === "text") {
-      el.classList.add("is-text-stamp");
-      el.textContent = value;
-      const stampSize = 20 + Math.round(Math.random() * 8);
-      el.style.setProperty("--stamp-size", `${stampSize}px`);
-      appendFloatingElement(el, { minX: 8, maxX: 74, baseDuration: 3.3, maxDrift: 16, isWide: true });
-    } else {
-      el.textContent = value;
-      const size = 44 + Math.round(Math.random() * 24);
-      el.style.setProperty("--size", `${size}px`);
-      appendFloatingElement(el, { minX: 6, maxX: 88 });
-    }
-  }
-
-  function spawnComment(text) {
-    if (!text) return;
-    const el = document.createElement("div");
-    el.className = "reaction-item is-comment";
-    el.textContent = text;
-    appendFloatingElement(el, { minX: 10, maxX: 60, baseDuration: 4.2, maxDrift: 12, isWide: true });
   }
 
   // --- Image resize helper (keeps data URLs lightweight) ---

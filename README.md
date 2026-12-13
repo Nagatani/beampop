@@ -38,7 +38,8 @@ beampop/
 ├── scripts/
 │   ├── build-macos.sh            # macOS 向け .app / .dmg ワンコマンドビルド
 │   ├── build-windows.ps1         # Windows 向け .exe / NSIS / MSI ワンコマンドビルド
-│   └── release.sh                # バージョン更新・タグ作成・プッシュ
+│   ├── release.sh                # バージョン更新・タグ作成・プッシュ
+│   └── release_assets.py         # リリースノート・latest.json 生成（release.yml から実行）
 ├── server/                       # Elixir アプリケーション (Phoenix 不使用)
 │   ├── config/config.exs         # テスト環境用設定（実ポート非使用・ログは一時ディレクトリ）
 │   ├── lib/
@@ -61,7 +62,9 @@ beampop/
     │   ├── index.html            # 講師用透過オーバーレイ画面
     │   ├── styles.css            # 透過・絵文字アニメーション・HUDスタイル
     │   ├── qrcode.js             # オフライン対応・依存ゼロのQRコード生成 (SVG)
-    │   └── main.js               # WebSocket受信・QR描画・ショートカット制御
+    │   ├── settings-store.js     # 設定の既定値・検証・localStorage 保存
+    │   ├── overlay.js            # リアクションの浮遊表示（表示スタイル別アニメーション）
+    │   └── main.js               # WebSocket受信・QR描画・設定/ログ画面・ショートカット制御
     └── src-tauri/
         ├── Cargo.toml
         ├── tauri.conf.json       # productName: "BeamPop" / 透過・枠なし・最前面・バンドル設定
@@ -71,7 +74,14 @@ beampop/
         ├── resources/server/     # 本番ビルド時に Elixir mix release が配置される領域
         └── src/
             ├── main.rs
-            └── lib.rs            # クリックスルー・グローバルショートカット・サーバー管理
+            ├── lib.rs            # モジュール構成・ウィンドウ初期化・run()
+            ├── server.rs         # Elixir サーバーの起動・監視・自動再起動・停止
+            ├── commands.rs       # フロントエンドから呼ぶ Tauri コマンド
+            ├── menu.rs           # メニューバー・トレイメニュー
+            ├── shortcuts.rs      # グローバルショートカット
+            ├── monitors.rs       # マルチディスプレイ・最前面表示
+            ├── app_log.rs        # システム実行ログ
+            └── paths.rs          # ログ等の保存先パス
 ```
 
 ---
