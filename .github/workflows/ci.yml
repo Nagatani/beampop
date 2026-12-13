@@ -53,8 +53,10 @@ jobs:
 
       - name: Check desktop scripts
         run: |
-          node --check desktop/src/main.js
-          node --check desktop/src/qrcode.js
+          for f in desktop/src/*.js; do
+            echo "node --check $f"
+            node --check "$f"
+          done
 
       - name: Check student page script
         run: |
