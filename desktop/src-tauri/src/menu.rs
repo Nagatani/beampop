@@ -61,7 +61,10 @@ pub(crate) fn build_display_submenu(
     sub.build()
 }
 
-pub(crate) fn build_tray_menu(app: &AppHandle, monitors: &[MonitorInfo]) -> tauri::Result<Menu<tauri::Wry>> {
+pub(crate) fn build_tray_menu(
+    app: &AppHandle,
+    monitors: &[MonitorInfo],
+) -> tauri::Result<Menu<tauri::Wry>> {
     let settings_item = MenuItem::with_id(
         app,
         MENU_OPEN_SETTINGS,
@@ -98,13 +101,7 @@ pub(crate) fn build_tray_menu(app: &AppHandle, monitors: &[MonitorInfo]) -> taur
         Some(shortcut_accel('H').as_str()),
     )?;
     let display_sub = build_display_submenu(app, monitors)?;
-    let quit_item = MenuItem::with_id(
-        app,
-        MENU_QUIT,
-        "BeamPop を終了",
-        true,
-        Some("CmdOrCtrl+Q"),
-    )?;
+    let quit_item = MenuItem::with_id(app, MENU_QUIT, "BeamPop を終了", true, Some("CmdOrCtrl+Q"))?;
 
     MenuBuilder::new(app)
         .item(&settings_item)
@@ -178,10 +175,7 @@ pub(crate) fn build_macos_app_menu(
         .item(&display_sub)
         .build()?;
 
-    MenuBuilder::new(app)
-        .item(&app_sub)
-        .item(&view_sub)
-        .build()
+    MenuBuilder::new(app).item(&app_sub).item(&view_sub).build()
 }
 
 pub(crate) fn refresh_all_menus(app: &AppHandle) {

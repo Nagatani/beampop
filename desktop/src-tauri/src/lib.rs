@@ -52,7 +52,10 @@ pub fn run() {
             let handle = app.handle();
             let log_file = resolve_log_dir(handle).join("app-runtime.log");
             if let Err(err) = app.state::<AppLogState>().set_log_file(log_file.clone()) {
-                eprintln!("[BeamPop] Failed to open runtime log {}: {err}", log_file.display());
+                eprintln!(
+                    "[BeamPop] Failed to open runtime log {}: {err}",
+                    log_file.display()
+                );
             }
             log_app(
                 handle,
@@ -80,7 +83,11 @@ pub fn run() {
 
     app.run(|app_handle, event| match event {
         RunEvent::ExitRequested { .. } | RunEvent::Exit => {
-            log_app(app_handle, "INFO", "BeamPop exiting; stopping Elixir server");
+            log_app(
+                app_handle,
+                "INFO",
+                "BeamPop exiting; stopping Elixir server",
+            );
             app_handle.state::<ServerState>().shutdown();
         }
         _ => {}

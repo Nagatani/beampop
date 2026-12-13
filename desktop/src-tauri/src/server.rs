@@ -87,10 +87,7 @@ impl ServerState {
     }
 
     pub(crate) fn get_port(&self) -> u16 {
-        self.port
-            .lock()
-            .map(|g| *g)
-            .unwrap_or(DEFAULT_SERVER_PORT)
+        self.port.lock().map(|g| *g).unwrap_or(DEFAULT_SERVER_PORT)
     }
 
     pub(crate) fn stop(&self) {
@@ -164,7 +161,11 @@ pub(crate) fn spawn_server_watcher(app: AppHandle) {
             if state.is_shutting_down() {
                 break;
             }
-            log_app(&app, "WARN", format!("Elixir server exited unexpectedly: {status}"));
+            log_app(
+                &app,
+                "WARN",
+                format!("Elixir server exited unexpectedly: {status}"),
+            );
 
             let now = Instant::now();
             while recent_restarts
@@ -270,7 +271,11 @@ pub(crate) fn find_bundled_release_bin(app: &AppHandle) -> Option<PathBuf> {
         log_app(app, "INFO", format!("Resource dir: {}", res_dir.display()));
 
         let candidates = [
-            res_dir.join("resources").join("server").join("bin").join(bin_name),
+            res_dir
+                .join("resources")
+                .join("server")
+                .join("bin")
+                .join(bin_name),
             res_dir.join("server").join("bin").join(bin_name),
         ];
 
@@ -395,7 +400,12 @@ pub(crate) fn server_command(program: &Path, cwd: &Path, log_dir: &Path, port: u
     cmd
 }
 
-pub(crate) fn spawn_release(bin: &Path, log_dir: &Path, tmp_dir: &Path, port: u16) -> std::io::Result<Child> {
+pub(crate) fn spawn_release(
+    bin: &Path,
+    log_dir: &Path,
+    tmp_dir: &Path,
+    port: u16,
+) -> std::io::Result<Child> {
     let bin = normalize_path(bin);
     let release_root = bin
         .parent()
@@ -413,7 +423,11 @@ pub(crate) fn spawn_release(bin: &Path, log_dir: &Path, tmp_dir: &Path, port: u1
         .spawn()
 }
 
-pub(crate) fn spawn_dev_mix(server_dir: &Path, log_dir: &Path, port: u16) -> std::io::Result<Child> {
+pub(crate) fn spawn_dev_mix(
+    server_dir: &Path,
+    log_dir: &Path,
+    port: u16,
+) -> std::io::Result<Child> {
     let server_dir = normalize_path(server_dir);
 
     #[cfg(target_os = "windows")]
@@ -491,10 +505,7 @@ pub(crate) fn start_elixir_server(app: &AppHandle) -> Option<ManagedServer> {
                 log_app(
                     app,
                     "ERROR",
-                    format!(
-                        "Failed to launch release binary ({}): {err}",
-                        bin.display()
-                    ),
+                    format!("Failed to launch release binary ({}): {err}", bin.display()),
                 );
             }
         }

@@ -75,7 +75,9 @@ mod platform_monitors {
                 raw_name
             };
             let is_primary = idx == 0;
-            let is_current = current_frame.map(|cf| rects_match(cf, frame)).unwrap_or(false);
+            let is_current = current_frame
+                .map(|cf| rects_match(cf, frame))
+                .unwrap_or(false);
 
             list.push(MonitorInfo {
                 index: idx,
@@ -121,8 +123,8 @@ mod platform_monitors {
             }
         }
 
-        let (idx, target_frame, name, scale) = chosen
-            .ok_or_else(|| "指定されたディスプレイが見つかりません".to_string())?;
+        let (idx, target_frame, name, scale) =
+            chosen.ok_or_else(|| "指定されたディスプレイが見つかりません".to_string())?;
 
         let ns_win_ptr = window.ns_window().map_err(|err| err.to_string())?;
         let ns_win = unsafe { &*(ns_win_ptr as *const NSWindow) };
@@ -260,7 +262,12 @@ mod platform_monitors {
         let found = if target_id == "primary" {
             primary
                 .as_ref()
-                .and_then(|p| monitors.iter().enumerate().find(|(_, m)| same_monitor(m, p)))
+                .and_then(|p| {
+                    monitors
+                        .iter()
+                        .enumerate()
+                        .find(|(_, m)| same_monitor(m, p))
+                })
                 .or_else(|| monitors.first().map(|m| (0, m)))
         } else {
             monitors

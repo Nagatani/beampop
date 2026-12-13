@@ -94,7 +94,10 @@ pub async fn check_for_updates(app: AppHandle) -> Result<UpdateCheckResult, Stri
             log_app(
                 &app,
                 "INFO",
-                format!("Update available: v{} -> v{}", current_version, update.version),
+                format!(
+                    "Update available: v{} -> v{}",
+                    current_version, update.version
+                ),
             );
             Ok(UpdateCheckResult {
                 current_version,
@@ -156,7 +159,11 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
                 );
             },
             move || {
-                log_app(&app_for_install, "INFO", "Update downloaded; applying update...");
+                log_app(
+                    &app_for_install,
+                    "INFO",
+                    "Update downloaded; applying update...",
+                );
                 let _ = app_for_install.emit("update-installing", ());
             },
         )
@@ -166,7 +173,11 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
             err.to_string()
         })?;
 
-    log_app(&app, "INFO", "Update installed; stopping server and restarting BeamPop");
+    log_app(
+        &app,
+        "INFO",
+        "Update installed; stopping server and restarting BeamPop",
+    );
     app.state::<ServerState>().shutdown();
     app.restart();
 }
@@ -201,7 +212,11 @@ pub fn restart_server(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn export_logs_csv(app: AppHandle, filename: String, content: String) -> Result<String, String> {
+pub fn export_logs_csv(
+    app: AppHandle,
+    filename: String,
+    content: String,
+) -> Result<String, String> {
     let safe_name: String = filename
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
