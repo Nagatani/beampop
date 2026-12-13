@@ -111,7 +111,8 @@ impl AppLogState {
         if std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) > MAX_APP_LOG_FILE_BYTES {
             let mut rotated = path.clone().into_os_string();
             rotated.push(".1");
-            // Windows rejects `rename` when the destination already exists.
+            // std::fs::rename already replaces an existing destination (also on Windows);
+            // removing it first is just defensive and keeps rotation best-effort.
             let _ = std::fs::remove_file(&rotated);
             let _ = std::fs::rename(&path, &rotated);
         }
