@@ -68,7 +68,7 @@ defmodule BeampopTest do
     assert_receive {:send_json, %{type: "stats", student_count: count}}, 500
     assert count >= 1
 
-    RoomServer.broadcast_reaction("👏")
+    RoomServer.broadcast_reaction(%{"kind" => "emoji", "value" => "👏"})
     assert_receive {:send_json, %{type: "reaction", kind: "emoji", value: "👏"}}, 500
 
     RoomServer.broadcast_text("わかりやすかったです！")
@@ -186,6 +186,80 @@ defmodule BeampopTest do
 
       assert conn.status == 200
       assert get_resp_header(conn, "access-control-allow-origin") == ["tauri://localhost"]
+    end
+  end
+
+  describe "WsHandler" do
+    alias Beampop.WsHandler
+
+    setup do
+      {:ok, _} = RoomServer.update_config(RoomServer.default_config())
+      RoomServer.join_host(self())
+      {:push, _frames, state} = WsHandler.init(role: :student, remote_ip: "192.168.1.9")
+      %{student: state}
+    end
+
+    defp send_student(state, msg),
+      do: WsHandler.handle_in({Jason.encode!(msg), [opcode: :text]}, state)
+
+    defp drain_reactions(acc \\ 0) do
+      receive do
+        {:send_json, %{type: "reaction"}} -> drain_reactions(acc + 1)
+      after
+        100 -> acc
+      end
+    end
+
+    test "broadcasts configured reactions by id and ignores unknown ids", %{student: state} do
+      {:ok, state} = send_student(state, %{type: "reaction", id: "clap"})
+      assert_receive {:send_json, %{type: "reaction", value: "👏", ip: "192.168.1.9"}}, 500
+
+      {:ok, _} = send_student(state, %{type: "reaction", id: "nope"})
+      refute_receive {:send_json, %{type: "reaction"}}, 100
+    end
+
+    test "ignores free-form emoji that is not in the configuration", %{student: state} do
+      {:ok, _} = send_student(state, %{type: "reaction", emoji: "💩"})
+      refute_receive {:send_json, %{type: "reaction"}}, 100
+    end
+
+    test "rate limits a flooding student", %{student: state} do
+      Enum.reduce(1..30, state, fn _, acc ->
+        {:ok, acc} = send_student(acc, %{type: "reaction", id: "clap"})
+        acc
+      end)
+
+      count = drain_reactions()
+      assert count >= 10 and count <= 12
+    end
+
+    test "picks up config broadcasts so new reactions become usable", %{student: state} do
+      config = %{
+        "reactions" => [%{"id" => "star", "label" => "すごい", "kind" => "emoji", "value" => "🌟"}]
+      }
+
+      {:ok, updated} = RoomServer.update_config(config)
+
+      {:push, _, state} =
+        WsHandler.handle_info({:send_json, %{type: "config", config: updated}}, state)
+
+      {:ok, _} = send_student(state, %{type: "reaction", id: "star"})
+      assert_receive {:send_json, %{type: "reaction", value: "🌟"}}, 500
+
+      {:ok, _} = RoomServer.update_config(RoomServer.default_config())
+    end
+
+    test "host connections cannot inject reactions" do
+      {:push, _, host} = WsHandler.init(role: :host, remote_ip: "127.0.0.1")
+
+      {:ok, _} =
+        WsHandler.handle_in(
+          {Jason.encode!(%{type: "reaction", kind: "image", value: "data:image/png;base64,AAAA"}),
+           [opcode: :text]},
+          host
+        )
+
+      refute_receive {:send_json, %{type: "reaction"}}, 100
     end
   end
 end
