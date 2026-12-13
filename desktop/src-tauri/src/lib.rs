@@ -111,7 +111,9 @@ impl AppLogState {
         if std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) > MAX_APP_LOG_FILE_BYTES {
             let mut rotated = path.clone().into_os_string();
             rotated.push(".1");
-            let _ = std::fs::rename(&path, rotated);
+            // Windows rejects `rename` when the destination already exists.
+            let _ = std::fs::remove_file(&rotated);
+            let _ = std::fs::rename(&path, &rotated);
         }
         let file = OpenOptions::new().create(true).append(true).open(&path)?;
         if let Ok(mut guard) = self.log_file.lock() {
