@@ -191,26 +191,27 @@ npx tauri signer generate -w ~/.tauri/beampop.key
 
 #### 2. 新バージョンをリリースする手順
 
-リリースのバージョン更新・コミット・タグ作成・プッシュは [`scripts/release.sh`](scripts/release.sh) で一括実行できます：
+`main` ブランチ保護（PR 経由マージ必須）に対応した [`scripts/release.sh`](scripts/release.sh) でリリースできます：
 
 ```bash
 # 事前確認（変更なし）
 ./scripts/release.sh patch --dry-run
 
-# パッチ / マイナー / メジャー バージョンアップしてリリース
-./scripts/release.sh patch    # 例: 0.2.0 -> 0.2.1
-./scripts/release.sh minor    # 例: 0.2.0 -> 0.3.0
-./scripts/release.sh major    # 例: 0.2.0 -> 1.0.0
+# パターンA：PR作成 → CI完了待ち → 自動マージ → タグpush まで一括実行
+./scripts/release.sh patch --merge    # 例: 0.2.2 -> 0.2.3
+./scripts/release.sh minor --merge    # 例: 0.2.2 -> 0.3.0
+./scripts/release.sh major --merge    # 例: 0.2.2 -> 1.0.0
 
-# バージョンを明示指定してリリース
-./scripts/release.sh 0.2.1
+# パターンB：PR作成とタグpushを分けて実行
+./scripts/release.sh patch            # release/vX.Y.Z ブランチとPRを作成
+# GitHub 上で PR をマージしたあと：
+./scripts/release.sh --tag            # 最新の origin/main にタグを打って push
 
-# 既存タグを現在の HEAD に付け直して再リリース
+# 既存タグを最新の origin/main に付け直して再リリース（main へは push しない）
 ./scripts/release.sh --retag
-./scripts/release.sh 0.2.0 --retag
 ```
 
-> プッシュせずにローカルでコミット＆タグ作成だけ行いたい場合は `--no-push` を付けて実行してください。
+> プッシュせずにローカルでブランチ・コミット作成だけ行いたい場合は `--no-push` を付けて実行してください。
 
 タグが push されると、GitHub Actions が macOS / Windows インストーラーと署名ファイル・`latest.json` を自動ビルドして GitHub Release を公開します。既存ユーザーは BeamPop のメニュー（**「アップデートを確認...」**）または設定画面の **「ソフトウェアアップデート」** からワンクリックで最新版へ更新できます。
 
