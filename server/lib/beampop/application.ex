@@ -12,7 +12,17 @@ defmodule Beampop.Application do
 
     http_server =
       if Application.get_env(:beampop, :start_http_server, true) do
-        [{Bandit, plug: Beampop.Router, ip: {0, 0, 0, 0}, port: port}]
+        [
+          {
+            Bandit,
+            # Bound messages split across continuation frames too (default 8 MB);
+            # per-frame limits are set per upgrade in Beampop.Router.
+            plug: Beampop.Router,
+            ip: {0, 0, 0, 0},
+            port: port,
+            websocket_options: [max_fragmented_message_size: 65_536]
+          }
+        ]
       else
         []
       end

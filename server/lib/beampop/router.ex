@@ -8,6 +8,12 @@ defmodule Beampop.Router do
 
   @max_config_body_bytes 2_000_000
 
+  # WebSocket frame limits (Bandit/WebSockAdapter default to 8-10 MB). Students only
+  # send short JSON messages and the overlay only sends pings, so anything larger is
+  # rejected (close code 1009) before it is buffered and JSON-decoded.
+  @student_max_frame_bytes 16_384
+  @host_max_frame_bytes 65_536
+
   # Endpoints that only the instructor's desktop overlay (same machine) may use.
   # Students on the LAN only need `/`, `/api/health` and `/ws/student`.
   @host_only_paths ["/api/info", "/api/config", "/api/logs", "/api/logs/csv", "/ws/host"]
@@ -101,7 +107,8 @@ defmodule Beampop.Router do
 
     conn
     |> WebSockAdapter.upgrade(Beampop.WsHandler, [role: :host, remote_ip: remote_ip],
-      timeout: 60_000
+      timeout: 60_000,
+      max_frame_size: @host_max_frame_bytes
     )
     |> halt()
   end
@@ -111,7 +118,8 @@ defmodule Beampop.Router do
 
     conn
     |> WebSockAdapter.upgrade(Beampop.WsHandler, [role: :student, remote_ip: remote_ip],
-      timeout: 60_000
+      timeout: 60_000,
+      max_frame_size: @student_max_frame_bytes
     )
     |> halt()
   end
