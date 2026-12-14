@@ -17,7 +17,7 @@ defmodule Beampop.Application do
         []
       end
 
-    children = [Beampop.ParentWatchdog, Beampop.RoomServer | http_server]
+    children = [Beampop.ParentWatchdog, Beampop.RateLimiter, Beampop.RoomServer | http_server]
 
     opts = [strategy: :one_for_one, name: Beampop.Supervisor]
 
