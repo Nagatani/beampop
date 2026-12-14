@@ -42,6 +42,9 @@
   // Consecutive /api/info failures before the HUD tells the instructor the
   // server is unreachable (bootstrap polls every 600ms, so ~3s at startup).
   const SERVER_OFFLINE_NOTICE_AFTER = 5;
+  // Same cap as the server's in-memory session log.
+  const MAX_SESSION_LOGS = 2000;
+  const MAX_RENDERED_LOG_ROWS = 500;
 
   // Settings & Logs elements
   const settingsBackdropEl = document.getElementById("settings-backdrop");
@@ -121,6 +124,9 @@
   let settingsOpen = false;
   let activeModalTab = "settings";
   let sessionLogs = [];
+  // ids of sessionLogs, so de-duplicating live entries doesn't scan the array.
+  let sessionLogIds = new Set();
+  let logRenderScheduled = false;
   let sessionLogFile = null;
   let systemLogLines = [];
   let systemLogFile = "";
@@ -894,89 +900,121 @@
     if (!logListEl) return;
 
     const query = logSearchQuery.trim().toLowerCase();
-    const filtered = sessionLogs
-      .slice()
-      .reverse()
-      .filter((entry) => {
-        if (logFilter === "text" && entry.type !== "text") return false;
-        if (logFilter === "reaction" && entry.type !== "reaction") return false;
-        if (!query) return true;
-        const haystack = `${entry.content || ""} ${entry.label || ""} ${entry.ip || ""}`.toLowerCase();
-        return haystack.includes(query);
-      });
+    const matches = (entry) => {
+      if (logFilter === "text" && entry.type !== "text") return false;
+      if (logFilter === "reaction" && entry.type !== "reaction") return false;
+      if (!query) return true;
+      const haystack = `${entry.content || ""} ${entry.label || ""} ${entry.ip || ""}`.toLowerCase();
+      return haystack.includes(query);
+    };
 
-    logListEl.innerHTML = "";
+    // Newest first. Only the newest MAX_RENDERED_LOG_ROWS matches get DOM rows:
+    // rebuilding 2,000 rows on every live reaction made busy lectures janky.
+    const visible = [];
+    let matchCount = 0;
+    for (let i = sessionLogs.length - 1; i >= 0; i--) {
+      if (!matches(sessionLogs[i])) continue;
+      matchCount += 1;
+      if (visible.length < MAX_RENDERED_LOG_ROWS) visible.push(sessionLogs[i]);
+    }
 
-    if (filtered.length === 0) {
+    if (matchCount === 0) {
       const empty = document.createElement("div");
       empty.className = "log-empty";
       empty.textContent =
         sessionLogs.length === 0
           ? "まだログがありません（生徒からのリアクション・コメントがここに記録されます）"
           : "条件に一致するログがありません";
-      logListEl.appendChild(empty);
+      logListEl.replaceChildren(empty);
       return;
     }
 
-    filtered.forEach((entry) => {
-      const row = document.createElement("div");
-      row.className = `log-entry ${entry.type === "text" ? "is-comment-entry" : ""}`;
+    const fragment = document.createDocumentFragment();
+    visible.forEach((entry) => fragment.appendChild(buildLogRow(entry)));
+    if (matchCount > visible.length) {
+      const more = document.createElement("div");
+      more.className = "log-empty";
+      more.textContent = `ほか ${matchCount - visible.length} 件（全件は CSV 保存で確認できます）`;
+      fragment.appendChild(more);
+    }
+    logListEl.replaceChildren(fragment);
+  }
 
-      const timeEl = document.createElement("span");
-      timeEl.className = "log-time";
-      timeEl.textContent = formatLogTime(entry);
-      row.appendChild(timeEl);
+  function buildLogRow(entry) {
+    const row = document.createElement("div");
+    row.className = `log-entry ${entry.type === "text" ? "is-comment-entry" : ""}`;
 
-      const badge = document.createElement("span");
-      badge.className = `log-type-badge ${entry.type === "text" ? "type-text" : "type-reaction"}`;
-      if (entry.type === "text") {
-        badge.textContent = "コメント";
-      } else if (entry.kind === "image") {
-        badge.textContent = "画像";
-      } else if (entry.kind === "text") {
-        badge.textContent = "スタンプ";
-      } else {
-        badge.textContent = "絵文字";
-      }
-      row.appendChild(badge);
+    const timeEl = document.createElement("span");
+    timeEl.className = "log-time";
+    timeEl.textContent = formatLogTime(entry);
+    row.appendChild(timeEl);
 
-      const contentEl = document.createElement("div");
-      contentEl.className = "log-content";
-      if (entry.type === "reaction" && entry.label && entry.kind === "emoji") {
-        contentEl.textContent = `${entry.content}  (${entry.label})`;
-      } else {
-        contentEl.textContent = entry.content || "";
-      }
-      row.appendChild(contentEl);
+    const badge = document.createElement("span");
+    badge.className = `log-type-badge ${entry.type === "text" ? "type-text" : "type-reaction"}`;
+    if (entry.type === "text") {
+      badge.textContent = "コメント";
+    } else if (entry.kind === "image") {
+      badge.textContent = "画像";
+    } else if (entry.kind === "text") {
+      badge.textContent = "スタンプ";
+    } else {
+      badge.textContent = "絵文字";
+    }
+    row.appendChild(badge);
 
-      const ipBtn = document.createElement("button");
-      ipBtn.type = "button";
-      ipBtn.className = "log-ip-btn";
-      ipBtn.title = "このIPアドレスで絞り込む";
-      ipBtn.textContent = entry.ip || "unknown";
-      ipBtn.addEventListener("click", () => {
-        if (!logSearchInput) return;
-        const ip = entry.ip || "";
-        logSearchQuery = logSearchQuery === ip ? "" : ip;
-        logSearchInput.value = logSearchQuery;
-        renderLogList();
-      });
-      row.appendChild(ipBtn);
+    const contentEl = document.createElement("div");
+    contentEl.className = "log-content";
+    if (entry.type === "reaction" && entry.label && entry.kind === "emoji") {
+      contentEl.textContent = `${entry.content}  (${entry.label})`;
+    } else {
+      contentEl.textContent = entry.content || "";
+    }
+    row.appendChild(contentEl);
 
-      logListEl.appendChild(row);
+    const ipBtn = document.createElement("button");
+    ipBtn.type = "button";
+    ipBtn.className = "log-ip-btn";
+    ipBtn.title = "このIPアドレスで絞り込む";
+    ipBtn.textContent = entry.ip || "unknown";
+    ipBtn.addEventListener("click", () => {
+      if (!logSearchInput) return;
+      const ip = entry.ip || "";
+      logSearchQuery = logSearchQuery === ip ? "" : ip;
+      logSearchInput.value = logSearchQuery;
+      renderLogList();
+    });
+    row.appendChild(ipBtn);
+
+    return row;
+  }
+
+  // Coalesces bursts of live log entries into one render per animation frame.
+  function scheduleLogRender() {
+    if (logRenderScheduled) return;
+    logRenderScheduled = true;
+    requestAnimationFrame(() => {
+      logRenderScheduled = false;
+      renderLogList();
     });
   }
 
+  function setSessionLogs(logs) {
+    sessionLogs = logs;
+    sessionLogIds = new Set(logs.map((entry) => entry.id).filter((id) => id != null));
+  }
+
   function pushLiveLog(entry) {
-    if (entry.id != null && sessionLogs.some((item) => item.id === entry.id)) {
-      return;
+    if (entry.id != null) {
+      if (sessionLogIds.has(entry.id)) return;
+      sessionLogIds.add(entry.id);
     }
     sessionLogs.push(entry);
-    if (sessionLogs.length > 2000) {
-      sessionLogs.shift();
+    if (sessionLogs.length > MAX_SESSION_LOGS) {
+      const dropped = sessionLogs.shift();
+      sessionLogIds.delete(dropped?.id);
     }
     if (settingsOpen && activeModalTab === "logs") {
-      renderLogList();
+      scheduleLogRender();
     } else {
       updateLogMetaUi();
     }
@@ -988,7 +1026,7 @@
       if (!res.ok) return;
       const data = await res.json();
       if (Array.isArray(data.logs)) {
-        sessionLogs = data.logs;
+        setSessionLogs(data.logs);
       }
       if (typeof data.log_file === "string") {
         sessionLogFile = data.log_file;
@@ -1049,7 +1087,7 @@
     try {
       const res = await fetch(`${apiBase}/api/logs`, { method: "DELETE" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      sessionLogs = [];
+      setSessionLogs([]);
       renderLogList();
       showToast("画面上のログをクリアしました（自動保存ファイルは保持されます）");
     } catch (err) {
