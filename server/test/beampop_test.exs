@@ -195,8 +195,15 @@ defmodule BeampopTest do
     setup do
       {:ok, _} = RoomServer.update_config(RoomServer.default_config())
       RoomServer.join_host(self())
-      {:push, _frames, state} = WsHandler.init(role: :student, remote_ip: "192.168.1.9")
-      %{student: state}
+      # Rate-limit buckets are per IP and shared across tests, so use a fresh IP each time.
+      ip = unique_ip()
+      {:push, _frames, state} = WsHandler.init(role: :student, remote_ip: ip)
+      %{student: state, ip: ip}
+    end
+
+    defp unique_ip do
+      n = System.unique_integer([:positive])
+      "10.#{rem(div(n, 65_536), 256)}.#{rem(div(n, 256), 256)}.#{rem(n, 256)}"
     end
 
     defp send_student(state, msg),
@@ -210,9 +217,12 @@ defmodule BeampopTest do
       end
     end
 
-    test "broadcasts configured reactions by id and ignores unknown ids", %{student: state} do
+    test "broadcasts configured reactions by id and ignores unknown ids", %{
+      student: state,
+      ip: ip
+    } do
       {:ok, state} = send_student(state, %{type: "reaction", id: "clap"})
-      assert_receive {:send_json, %{type: "reaction", value: "👏", ip: "192.168.1.9"}}, 500
+      assert_receive {:send_json, %{type: "reaction", value: "👏", ip: ^ip}}, 500
 
       {:ok, _} = send_student(state, %{type: "reaction", id: "nope"})
       refute_receive {:send_json, %{type: "reaction"}}, 100
@@ -231,6 +241,28 @@ defmodule BeampopTest do
 
       count = drain_reactions()
       assert count >= 10 and count <= 12
+    end
+
+    test "shares the rate limit across connections from the same IP", %{student: a, ip: ip} do
+      {:push, _, b} = WsHandler.init(role: :student, remote_ip: ip)
+
+      Enum.each(1..15, fn i ->
+        {:ok, _} =
+          send_student(if(rem(i, 2) == 0, do: a, else: b), %{type: "reaction", id: "clap"})
+      end)
+
+      count = drain_reactions()
+      assert count >= 10 and count <= 12
+    end
+
+    test "rate limits each IP independently", %{student: a} do
+      {:push, _, other} = WsHandler.init(role: :student, remote_ip: unique_ip())
+
+      Enum.each(1..15, fn _ -> {:ok, _} = send_student(a, %{type: "reaction", id: "clap"}) end)
+      assert drain_reactions() <= 12
+
+      {:ok, _} = send_student(other, %{type: "reaction", id: "clap"})
+      assert_receive {:send_json, %{type: "reaction"}}, 500
     end
 
     test "picks up config broadcasts so new reactions become usable", %{student: state} do
@@ -260,6 +292,31 @@ defmodule BeampopTest do
         )
 
       refute_receive {:send_json, %{type: "reaction"}}, 100
+    end
+  end
+
+  describe "session log retention" do
+    test "keeps the newest 2,000 entries, oldest first, in memory, CSV and on disk" do
+      :ok = RoomServer.clear_logs()
+
+      for i <- 1..2_250, do: RoomServer.broadcast_text("msg #{i}", "10.9.9.9")
+
+      %{logs: logs, log_file: log_file} = RoomServer.get_logs()
+      assert length(logs) == 2_000
+      assert hd(logs).content == "msg 251"
+      assert List.last(logs).content == "msg 2250"
+
+      {_name, csv} = RoomServer.export_logs_csv()
+      rows = csv |> String.split("\r\n", trim: true) |> tl()
+      assert length(rows) == 2_000
+      assert hd(rows) =~ "msg 251"
+
+      # The auto-saved file is append-only and keeps everything.
+      disk = File.read!(log_file)
+      assert disk =~ "msg 1,"
+      assert disk =~ "msg 2250,"
+
+      :ok = RoomServer.clear_logs()
     end
   end
 

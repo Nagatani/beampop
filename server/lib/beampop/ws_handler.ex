@@ -3,22 +3,18 @@ defmodule Beampop.WsHandler do
   WebSock handler for host overlay (/ws/host) and student controller (/ws/student).
 
   Students may only send reactions that exist in the current configuration
-  (referenced by `id`) and free-text comments when enabled. Each student
-  connection is rate limited with a small token bucket so a single client
-  cannot flood the overlay.
+  (referenced by `id`) and free-text comments when enabled. Input is rate
+  limited per student IP (see `Beampop.RateLimiter`) so a single device
+  cannot flood the overlay, however many connections it opens.
 
   The host overlay only receives broadcasts; apart from `ping` it sends nothing.
   """
 
   @behaviour WebSock
 
-  alias Beampop.RoomServer
+  alias Beampop.{RateLimiter, RoomServer}
 
-  # Token bucket: up to @bucket_capacity tokens, refilled at @refill_per_sec.
   # A reaction costs 1 token, a text comment costs @text_cost tokens.
-  # The student UI already throttles to ~5 reactions/sec, which fits comfortably.
-  @bucket_capacity 10
-  @refill_per_sec 5
   @text_cost 3
 
   @impl true
@@ -48,9 +44,7 @@ defmodule Beampop.WsHandler do
         state = %{
           role: :student,
           remote_ip: remote_ip,
-          config: config,
-          tokens: @bucket_capacity,
-          last_refill: now_ms()
+          config: config
         }
 
         {:push, frames, state}
@@ -114,24 +108,9 @@ defmodule Beampop.WsHandler do
   defp handle_student_message(_msg, state), do: state
 
   defp with_tokens(state, cost, fun) do
-    state = refill(state)
-
-    if state.tokens >= cost do
-      fun.()
-      %{state | tokens: state.tokens - cost}
-    else
-      state
-    end
+    if RateLimiter.allow?(state.remote_ip, cost), do: fun.()
+    state
   end
-
-  defp refill(state) do
-    now = now_ms()
-    elapsed = max(now - state.last_refill, 0)
-    tokens = min(@bucket_capacity, state.tokens + elapsed * @refill_per_sec / 1000)
-    %{state | tokens: tokens, last_refill: now}
-  end
-
-  defp now_ms, do: System.monotonic_time(:millisecond)
 
   defp json_frame(payload), do: {:text, Jason.encode!(payload)}
 end
