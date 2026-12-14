@@ -22,6 +22,9 @@ defmodule Beampop.RoomServer do
   }
 
   @max_logs 2000
+  # The in-memory log is trimmed back to @max_logs only after this many extra
+  # entries, so appending stays O(1) instead of copying 2,000 entries per event.
+  @log_trim_slack 200
   @csv_bom <<0xEF, 0xBB, 0xBF>>
   @csv_header "timestamp,type,kind,label,content,ip\r\n"
 
@@ -87,7 +90,7 @@ defmodule Beampop.RoomServer do
 
   @impl true
   def init(_) do
-    {log_dir, log_file} = init_log_file()
+    {log_dir, log_file, log_io} = init_log_file()
 
     {:ok,
      %{
@@ -95,8 +98,10 @@ defmodule Beampop.RoomServer do
        students: %{},
        config: @default_config,
        logs: [],
+       log_count: 0,
        log_dir: log_dir,
-       log_file: log_file
+       log_file: log_file,
+       log_io: log_io
      }}
   end
 
@@ -161,7 +166,7 @@ defmodule Beampop.RoomServer do
   @impl true
   def handle_call(:get_logs, _from, state) do
     reply = %{
-      logs: Enum.reverse(state.logs),
+      logs: recent_logs(state),
       log_file: state.log_file,
       log_dir: state.log_dir
     }
@@ -172,8 +177,8 @@ defmodule Beampop.RoomServer do
   @impl true
   def handle_call(:export_logs_csv, _from, state) do
     rows =
-      state.logs
-      |> Enum.reverse()
+      state
+      |> recent_logs()
       |> Enum.map(&format_csv_row/1)
 
     csv = IO.iodata_to_binary([@csv_bom, @csv_header | rows])
@@ -183,7 +188,7 @@ defmodule Beampop.RoomServer do
 
   @impl true
   def handle_call(:clear_logs, _from, state) do
-    {:reply, :ok, %{state | logs: []}}
+    {:reply, :ok, %{state | logs: [], log_count: 0}}
   end
 
   @impl true
@@ -354,13 +359,24 @@ defmodule Beampop.RoomServer do
 
   defp normalize_ip(_), do: "unknown"
 
+  # Oldest-first view of the newest @max_logs entries.
+  defp recent_logs(state), do: state.logs |> Enum.take(@max_logs) |> Enum.reverse()
+
   defp append_log(state, entry) do
-    if is_binary(state.log_file) do
-      _ = File.write(state.log_file, format_csv_row(entry), [:append])
+    if state.log_io do
+      # The session CSV stays open for the server's lifetime (owned by this
+      # process, closed automatically when it exits) instead of being reopened
+      # for every reaction.
+      _ = :file.write(state.log_io, format_csv_row(entry))
     end
 
-    logs = [entry | state.logs] |> Enum.take(@max_logs)
-    %{state | logs: logs}
+    count = state.log_count + 1
+
+    if count > @max_logs + @log_trim_slack do
+      %{state | logs: Enum.take([entry | state.logs], @max_logs), log_count: @max_logs}
+    else
+      %{state | logs: [entry | state.logs], log_count: count}
+    end
   end
 
   defp init_log_file do
@@ -376,19 +392,19 @@ defmodule Beampop.RoomServer do
 
         file_path = Path.join(dir, "beampop_#{stamp}.csv")
 
-        case File.write(file_path, [@csv_bom, @csv_header]) do
-          :ok ->
-            Logger.info("BeamPop session log file: #{file_path}")
-            {dir, file_path}
-
+        with {:ok, io} <- :file.open(file_path, [:write, :binary, :raw]),
+             :ok <- :file.write(io, [@csv_bom, @csv_header]) do
+          Logger.info("BeamPop session log file: #{file_path}")
+          {dir, file_path, io}
+        else
           {:error, reason} ->
             Logger.warning("Failed to initialize log file #{file_path}: #{inspect(reason)}")
-            {dir, nil}
+            {dir, nil, nil}
         end
 
       {:error, reason} ->
         Logger.warning("Failed to create log directory #{dir}: #{inspect(reason)}")
-        {nil, nil}
+        {nil, nil, nil}
     end
   end
 
