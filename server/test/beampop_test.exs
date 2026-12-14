@@ -294,4 +294,59 @@ defmodule BeampopTest do
       assert IpResolver.best_ip([]) == "127.0.0.1"
     end
   end
+
+  describe "CSV export" do
+    test "neutralises spreadsheet formulas in student-controlled fields" do
+      for payload <- ["=HYPERLINK(\"http://x\")", "+1+1", "-2+3", "@SUM(A1)", "\tcmd"] do
+        assert String.starts_with?(RoomServer.csv_escape(payload), ["'", "\"'"]),
+               "not neutralised: #{inspect(payload)}"
+      end
+
+      assert RoomServer.csv_escape("=1,2") == "\"'=1,2\""
+      assert RoomServer.csv_escape("わかりました") == "わかりました"
+      assert RoomServer.csv_escape("say \"hi\"") == "\"say \"\"hi\"\"\""
+      assert RoomServer.csv_escape(nil) == ""
+    end
+
+    test "exported CSV does not contain a raw leading formula" do
+      :ok = RoomServer.clear_logs()
+      RoomServer.broadcast_text("=HYPERLINK(\"http://evil\",\"click\")", "192.168.1.7")
+      {_name, csv} = RoomServer.export_logs_csv()
+      [_header, row | _] = String.split(csv, "\r\n")
+      assert row =~ ",\"'=HYPERLINK("
+    end
+  end
+
+  describe "config size limits" do
+    test "a config with the maximum number of maximum-size images is accepted" do
+      # "data:image/png;base64," + padding up to exactly the per-image limit
+      image = "data:image/png;base64," <> String.duplicate("A", 150_000 - 22)
+
+      reactions =
+        for i <- 1..12,
+            do: %{"id" => "img#{i}", "label" => "スタンプ#{i}", "kind" => "image", "value" => image}
+
+      body = Jason.encode!(%{"reactions" => reactions, "allow_text" => true})
+      assert byte_size(body) <= RoomServer.max_config_body_bytes()
+
+      conn =
+        conn(:post, "/api/config", body)
+        |> put_req_header("content-type", "application/json")
+        |> Router.call([])
+
+      assert conn.status == 200
+      assert length(Jason.decode!(conn.resp_body)["reactions"]) == 12
+    after
+      {:ok, _} = RoomServer.update_config(RoomServer.default_config())
+    end
+
+    test "an image over the per-image limit is dropped" do
+      too_big = "data:image/png;base64," <> String.duplicate("A", 150_001)
+
+      assert {:error, _} =
+               RoomServer.update_config(%{
+                 "reactions" => [%{"id" => "big", "kind" => "image", "value" => too_big}]
+               })
+    end
+  end
 end

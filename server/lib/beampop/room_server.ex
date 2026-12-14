@@ -22,6 +22,14 @@ defmodule Beampop.RoomServer do
   }
 
   @max_logs 2000
+
+  # Reaction config limits. The overlay downsizes stamp images to 128px PNG data
+  # URLs (well under 100 KB), so 150 KB per image leaves headroom. The accepted
+  # request size is derived from these limits so a config that passes validation
+  # can never be rejected for being too large (12 x 250 KB used to exceed 2 MB).
+  @max_reactions 12
+  @max_image_bytes 150_000
+  @config_overhead_bytes 64_000
   @csv_bom <<0xEF, 0xBB, 0xBF>>
   @csv_header "timestamp,type,kind,label,content,ip\r\n"
 
@@ -32,6 +40,9 @@ defmodule Beampop.RoomServer do
   end
 
   def default_config, do: @default_config
+
+  @doc "Largest POST /api/config body that can hold a valid configuration."
+  def max_config_body_bytes, do: @max_reactions * @max_image_bytes + @config_overhead_bytes
 
   @spec join_host(pid()) :: %{student_count: non_neg_integer(), config: map()}
   def join_host(pid \\ self()) do
@@ -288,7 +299,7 @@ defmodule Beampop.RoomServer do
     else
       reactions =
         raw_reactions
-        |> Enum.take(12)
+        |> Enum.take(@max_reactions)
         |> Enum.with_index(1)
         |> Enum.flat_map(fn {item, idx} -> sanitize_reaction_item(item, idx) end)
 
@@ -322,10 +333,17 @@ defmodule Beampop.RoomServer do
 
     valid? =
       case kind do
-        "emoji" -> byte_size(value) > 0 and byte_size(value) <= 32
-        "text" -> String.length(value) > 0 and String.length(value) <= 20
-        "image" -> String.starts_with?(value, "data:image/") and byte_size(value) <= 250_000
-        _ -> false
+        "emoji" ->
+          byte_size(value) > 0 and byte_size(value) <= 32
+
+        "text" ->
+          String.length(value) > 0 and String.length(value) <= 20
+
+        "image" ->
+          String.starts_with?(value, "data:image/") and byte_size(value) <= @max_image_bytes
+
+        _ ->
+          false
       end
 
     if valid? do
@@ -432,8 +450,13 @@ defmodule Beampop.RoomServer do
     |> IO.iodata_to_binary()
   end
 
-  defp csv_escape(value) do
-    str = to_string(value || "")
+  @doc false
+  # Exposed for tests. Besides RFC 4180 quoting, neutralises spreadsheet formula
+  # injection: student comments such as `=HYPERLINK(...)` or `@SUM(...)` would
+  # otherwise run as formulas when the instructor opens the CSV in Excel, so a
+  # leading = + - @ (or tab / CR) is prefixed with a single quote (OWASP advice).
+  def csv_escape(value) do
+    str = value |> to_string() |> neutralize_formula()
 
     if String.contains?(str, [",", "\"", "\n", "\r"]) do
       "\"" <> String.replace(str, "\"", "\"\"") <> "\""
@@ -441,4 +464,9 @@ defmodule Beampop.RoomServer do
       str
     end
   end
+
+  defp neutralize_formula(<<first, _::binary>> = str) when first in [?=, ?+, ?-, ?@, ?\t, ?\r],
+    do: "'" <> str
+
+  defp neutralize_formula(str), do: str
 end
