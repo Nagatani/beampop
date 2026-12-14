@@ -22,9 +22,6 @@ defmodule Beampop.RoomServer do
   }
 
   @max_logs 2000
-  # The in-memory log is trimmed back to @max_logs only after this many extra
-  # entries, so appending stays O(1) instead of copying 2,000 entries per event.
-  @log_trim_slack 200
   @csv_bom <<0xEF, 0xBB, 0xBF>>
   @csv_header "timestamp,type,kind,label,content,ip\r\n"
 
@@ -358,6 +355,10 @@ defmodule Beampop.RoomServer do
   end
 
   defp normalize_ip(_), do: "unknown"
+
+  # The in-memory log is trimmed back to @max_logs only after this many extra
+  # entries, so appending stays O(1) instead of copying 2,000 entries per event.
+  @log_trim_slack 200
 
   # Oldest-first view of the newest @max_logs entries.
   defp recent_logs(state), do: state.logs |> Enum.take(@max_logs) |> Enum.reverse()

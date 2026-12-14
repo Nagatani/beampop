@@ -295,6 +295,31 @@ defmodule BeampopTest do
     end
   end
 
+  describe "session log retention" do
+    test "keeps the newest 2,000 entries, oldest first, in memory, CSV and on disk" do
+      :ok = RoomServer.clear_logs()
+
+      for i <- 1..2_250, do: RoomServer.broadcast_text("msg #{i}", "10.9.9.9")
+
+      %{logs: logs, log_file: log_file} = RoomServer.get_logs()
+      assert length(logs) == 2_000
+      assert hd(logs).content == "msg 251"
+      assert List.last(logs).content == "msg 2250"
+
+      {_name, csv} = RoomServer.export_logs_csv()
+      rows = csv |> String.split("\r\n", trim: true) |> tl()
+      assert length(rows) == 2_000
+      assert hd(rows) =~ "msg 251"
+
+      # The auto-saved file is append-only and keeps everything.
+      disk = File.read!(log_file)
+      assert disk =~ "msg 1,"
+      assert disk =~ "msg 2250,"
+
+      :ok = RoomServer.clear_logs()
+    end
+  end
+
   describe "IpResolver.best_ip/1" do
     defp iface(name, addrs) do
       {String.to_charlist(name), [flags: [:up, :running]] ++ Enum.map(addrs, &{:addr, &1})}
@@ -324,31 +349,6 @@ defmodule BeampopTest do
     test "falls back to a virtual adapter, then to loopback" do
       assert IpResolver.best_ip([iface("vmnet8", [{172, 16, 1, 1}])]) == "172.16.1.1"
       assert IpResolver.best_ip([]) == "127.0.0.1"
-    end
-  end
-
-  describe "session log retention" do
-    test "keeps the newest 2,000 entries, oldest first, in memory, CSV and on disk" do
-      :ok = RoomServer.clear_logs()
-
-      for i <- 1..2_250, do: RoomServer.broadcast_text("msg #{i}", "10.9.9.9")
-
-      %{logs: logs, log_file: log_file} = RoomServer.get_logs()
-      assert length(logs) == 2_000
-      assert hd(logs).content == "msg 251"
-      assert List.last(logs).content == "msg 2250"
-
-      {_name, csv} = RoomServer.export_logs_csv()
-      rows = csv |> String.split("\r\n", trim: true) |> tl()
-      assert length(rows) == 2_000
-      assert hd(rows) =~ "msg 251"
-
-      # The auto-saved file is append-only and keeps everything.
-      disk = File.read!(log_file)
-      assert disk =~ "msg 1,"
-      assert disk =~ "msg 2250,"
-
-      :ok = RoomServer.clear_logs()
     end
   end
 end
