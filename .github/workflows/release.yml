@@ -101,13 +101,13 @@ jobs:
           fetch-depth: 0
 
       - name: Download macOS artifacts
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: beampop-macos-arm64
           path: release-artifacts/macos
 
       - name: Download Windows artifacts
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: beampop-windows-x64
           path: release-artifacts/windows
