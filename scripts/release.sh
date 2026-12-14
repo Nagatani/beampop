@@ -222,9 +222,19 @@ if ${NEEDS_VERSION_UPDATE}; then
     echo "Error: Local branch '${RELEASE_BRANCH}' already exists. Delete it first if unused." >&2
     exit 1
   fi
-  if ! ${NO_PUSH} && ! command -v gh >/dev/null 2>&1; then
-    echo "Error: GitHub CLI ('gh') is required to open a release PR. Install it via 'brew install gh'." >&2
+  if ! ${NO_PUSH} && git ls-remote --heads origin "refs/heads/${RELEASE_BRANCH}" | grep -q "${RELEASE_BRANCH}"; then
+    echo "Error: Remote branch 'origin/${RELEASE_BRANCH}' already exists. Close/delete it first." >&2
     exit 1
+  fi
+  if ! ${NO_PUSH}; then
+    if ! command -v gh >/dev/null 2>&1; then
+      echo "Error: GitHub CLI ('gh') is required to open a release PR. Install it via 'brew install gh'." >&2
+      exit 1
+    fi
+    if ! gh auth status >/dev/null 2>&1; then
+      echo "Error: GitHub CLI is not authenticated. Run 'gh auth login' first." >&2
+      exit 1
+    fi
   fi
 fi
 
@@ -402,10 +412,31 @@ PR_URL="$(gh pr create \
 
 echo "==> Created release PR: ${PR_URL}"
 
+wait_for_pr_checks() {
+  local pr_url="$1"
+  local max_wait_attempts=12
+  local attempt=1
+
+  # GitHub Actions takes a few seconds after PR creation to register check runs.
+  while [ "${attempt}" -le "${max_wait_attempts}" ]; do
+    local rc=0
+    gh pr checks "${pr_url}" >/dev/null 2>&1 || rc=$?
+    # Exit code 0 = all passed, 8 = checks exist and are pending.
+    if [ "${rc}" -eq 0 ] || [ "${rc}" -eq 8 ]; then
+      break
+    fi
+    echo "    Waiting for CI checks to register (${attempt}/${max_wait_attempts})..."
+    sleep 5
+    attempt=$((attempt + 1))
+  done
+
+  gh pr checks "${pr_url}" --watch
+}
+
 if ${AUTO_MERGE}; then
   echo ""
   echo "==> Waiting for CI checks on ${PR_URL}..."
-  if gh pr checks "${PR_URL}" --watch; then
+  if wait_for_pr_checks "${PR_URL}"; then
     echo "==> Merging ${PR_URL} into main..."
     if gh pr merge "${PR_URL}" --merge --delete-branch; then
       git checkout main
