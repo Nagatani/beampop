@@ -294,4 +294,26 @@ defmodule BeampopTest do
       assert IpResolver.best_ip([]) == "127.0.0.1"
     end
   end
+
+  describe "CSV export" do
+    test "neutralises spreadsheet formulas in student-controlled fields" do
+      for payload <- ["=HYPERLINK(\"http://x\")", "+1+1", "-2+3", "@SUM(A1)", "\tcmd"] do
+        assert String.starts_with?(RoomServer.csv_escape(payload), ["'", "\"'"]),
+               "not neutralised: #{inspect(payload)}"
+      end
+
+      assert RoomServer.csv_escape("=1,2") == "\"'=1,2\""
+      assert RoomServer.csv_escape("わかりました") == "わかりました"
+      assert RoomServer.csv_escape("say \"hi\"") == "\"say \"\"hi\"\"\""
+      assert RoomServer.csv_escape(nil) == ""
+    end
+
+    test "exported CSV does not contain a raw leading formula" do
+      :ok = RoomServer.clear_logs()
+      RoomServer.broadcast_text("=HYPERLINK(\"http://evil\",\"click\")", "192.168.1.7")
+      {_name, csv} = RoomServer.export_logs_csv()
+      [_header, row | _] = String.split(csv, "\r\n")
+      assert row =~ ",\"'=HYPERLINK("
+    end
+  end
 end

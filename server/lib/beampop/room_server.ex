@@ -432,8 +432,13 @@ defmodule Beampop.RoomServer do
     |> IO.iodata_to_binary()
   end
 
-  defp csv_escape(value) do
-    str = to_string(value || "")
+  @doc false
+  # Exposed for tests. Besides RFC 4180 quoting, neutralises spreadsheet formula
+  # injection: student comments such as `=HYPERLINK(...)` or `@SUM(...)` would
+  # otherwise run as formulas when the instructor opens the CSV in Excel, so a
+  # leading = + - @ (or tab / CR) is prefixed with a single quote (OWASP advice).
+  def csv_escape(value) do
+    str = value |> to_string() |> neutralize_formula()
 
     if String.contains?(str, [",", "\"", "\n", "\r"]) do
       "\"" <> String.replace(str, "\"", "\"\"") <> "\""
@@ -441,4 +446,9 @@ defmodule Beampop.RoomServer do
       str
     end
   end
+
+  defp neutralize_formula(<<first, _::binary>> = str) when first in [?=, ?+, ?-, ?@, ?\t, ?\r],
+    do: "'" <> str
+
+  defp neutralize_formula(str), do: str
 end
