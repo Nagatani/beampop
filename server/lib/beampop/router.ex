@@ -6,8 +6,6 @@ defmodule Beampop.Router do
   use Plug.Router
   import Bitwise, only: [>>>: 2]
 
-  @max_config_body_bytes 2_000_000
-
   # WebSocket frame limits (Bandit/WebSockAdapter default to 8-10 MB). Students only
   # send short JSON messages and the overlay only sends pings, so anything larger is
   # rejected (close code 1009) before it is buffered and JSON-decoded.
@@ -59,7 +57,7 @@ defmodule Beampop.Router do
   end
 
   post "/api/config" do
-    case read_full_body(conn, @max_config_body_bytes) do
+    case read_full_body(conn, Beampop.RoomServer.max_config_body_bytes()) do
       {:ok, body, conn} ->
         case Jason.decode(body) do
           {:ok, payload} when is_map(payload) ->

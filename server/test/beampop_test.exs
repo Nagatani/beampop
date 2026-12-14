@@ -316,4 +316,37 @@ defmodule BeampopTest do
       assert row =~ ",\"'=HYPERLINK("
     end
   end
+
+  describe "config size limits" do
+    test "a config with the maximum number of maximum-size images is accepted" do
+      # "data:image/png;base64," + padding up to exactly the per-image limit
+      image = "data:image/png;base64," <> String.duplicate("A", 150_000 - 22)
+
+      reactions =
+        for i <- 1..12,
+            do: %{"id" => "img#{i}", "label" => "スタンプ#{i}", "kind" => "image", "value" => image}
+
+      body = Jason.encode!(%{"reactions" => reactions, "allow_text" => true})
+      assert byte_size(body) <= RoomServer.max_config_body_bytes()
+
+      conn =
+        conn(:post, "/api/config", body)
+        |> put_req_header("content-type", "application/json")
+        |> Router.call([])
+
+      assert conn.status == 200
+      assert length(Jason.decode!(conn.resp_body)["reactions"]) == 12
+    after
+      {:ok, _} = RoomServer.update_config(RoomServer.default_config())
+    end
+
+    test "an image over the per-image limit is dropped" do
+      too_big = "data:image/png;base64," <> String.duplicate("A", 150_001)
+
+      assert {:error, _} =
+               RoomServer.update_config(%{
+                 "reactions" => [%{"id" => "big", "kind" => "image", "value" => too_big}]
+               })
+    end
+  end
 end
