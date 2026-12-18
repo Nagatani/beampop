@@ -300,11 +300,79 @@
       }
     }
 
-    footer {
-      text-align: center;
+    footer.footer-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
       font-size: 0.78rem;
       color: var(--text-muted);
       padding-top: 2px;
+    }
+
+    .keep-awake-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(15, 23, 42, 0.72);
+      color: var(--text-muted);
+      font: inherit;
+      font-size: 0.76rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease, transform 0.1s ease;
+    }
+
+    .keep-awake-btn:active {
+      transform: scale(0.96);
+    }
+
+    .keep-awake-indicator {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #64748b;
+      flex-shrink: 0;
+      transition: background-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .keep-awake-btn.active {
+      color: #dcfce7;
+      border-color: rgba(34, 197, 94, 0.4);
+      background: rgba(20, 83, 45, 0.32);
+    }
+
+    .keep-awake-btn.active .keep-awake-indicator {
+      background: var(--ok);
+      box-shadow: 0 0 8px rgba(34, 197, 94, 0.75);
+    }
+
+    .keep-awake-btn.pending {
+      color: #fef3c7;
+      border-color: rgba(245, 158, 11, 0.45);
+      background: rgba(120, 53, 15, 0.28);
+    }
+
+    .keep-awake-btn.pending .keep-awake-indicator {
+      background: var(--warn);
+      box-shadow: 0 0 8px rgba(245, 158, 11, 0.75);
+    }
+
+    .sent-counter {
+      white-space: nowrap;
+    }
+
+    .keep-awake-video {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 1px;
+      height: 1px;
+      opacity: 0.001;
+      pointer-events: none;
     }
   </style>
 </head>
@@ -337,13 +405,43 @@
       <button id="text-send-btn" class="send-btn" type="submit" disabled>送信</button>
     </form>
 
-    <footer id="sent-counter">送信数: 0</footer>
+    <footer class="footer-bar">
+      <button
+        id="keep-awake-btn"
+        class="keep-awake-btn"
+        type="button"
+        role="switch"
+        aria-checked="true"
+      >
+        <span class="keep-awake-indicator" aria-hidden="true"></span>
+        <span id="keep-awake-label">スリープ防止: ON</span>
+      </button>
+      <span id="sent-counter" class="sent-counter">送信数: 0</span>
+    </footer>
   </main>
+
+  <video
+    id="keep-awake-video"
+    class="keep-awake-video"
+    muted
+    playsinline
+    webkit-playsinline
+    loop
+    disablepictureinpicture
+    disableremoteplayback
+    aria-hidden="true"
+    tabindex="-1"
+  ></video>
 
   <script>
     (() => {
       const COOLDOWN_MS = 200;
       const TEXT_COOLDOWN_MS = 600;
+      const KEEP_AWAKE_STORAGE_KEY = "beampop.student.keepAwake";
+      // Minimal 16x16 1fps 1s H.264 baseline silent MP4 used as a fallback
+      // on plain HTTP LAN origins where navigator.wakeLock is unavailable.
+      const SILENT_VIDEO_DATA_URI =
+        "data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAMObW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAA+gAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAjh0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAA+gAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAABAAAAAQAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAPoAAAAAAABAAAAAAGwbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAAAQABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABW21pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAARtzdGJsAAAAt3N0c2QAAAAAAAAAAQAAAKdhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAABAAEABIAAAASAAAAAAAAAABFUxhdmM2My4yNC4xMDAgbGlieDI2NAAAAAAAAAAAAAAAGP//AAAALWF2Y0MBQsAe/+EAFWdCwB7d7ARAAAADAEAAAAMAg8WL4AEABWjODyyAAAAAEHBhc3AAAAABAAAAAQAAABRidHJ0AAAAAAAAE4gAAAAAAAAAGHN0dHMAAAAAAAAAAQAAAAEAAEAAAAAAHHN0c2MAAAAAAAAAAQAAAAEAAAABAAAAAQAAABRzdHN6AAAAAAAAAnEAAAABAAAAFHN0Y28AAAAAAAAAAQAAAz4AAABidWR0YQAAAFptZXRhAAAAAAAAACFoZGxyAAAAAAAAAABtZGlyYXBwbAAAAAAAAAAAAAAAAC1pbHN0AAAAJal0b28AAAAdZGF0YQAAAAEAAAAATGF2ZjYzLjE2LjEwMAAAAAhmcmVlAAACeW1kYXQAAAJeBgX//1rcRem95tlIt5Ys2CDZI+7veDI2NCAtIGNvcmUgMTY1IHIzMjIyIGIzNTYwNWEgLSBILjI2NC9NUEVHLTQgQVZDIGNvZGVjIC0gQ29weWxlZnQgMjAwMy0yMDI1IC0gaHR0cDovL3d3dy52aWRlb2xhbi5vcmcveDI2NC5odG1sIC0gb3B0aW9uczogY2FiYWM9MCByZWY9MSBkZWJsb2NrPTE6MDowIGFuYWx5c2U9MHgxOjB4MTExIG1lPWhleCBzdWJtZT03IHBzeT0xIHBzeV9yZD0xLjAwOjAuMDAgbWl4ZWRfcmVmPTAgbWVfcmFuZ2U9MTYgY2hyb21hX21lPTEgdHJlbGxpcz0xIDh4OGRjdD0wIGNxbT0wIGRlYWR6b25lPTIxLDExIGZhc3RfcHNraXA9MSBjaHJvbWFfcXBfb2Zmc2V0PS0yIHRocmVhZHM9MSBsb29rYWhlYWRfdGhyZWFkcz0xIHNsaWNlZF90aHJlYWRzPTAgbnI9MCBkZWNpbWF0ZT0xIGludGVybGFjZWQ9MCBibHVyYXlfY29tcGF0PTAgY29uc3RyYWluZWRfaW50cmE9MCBiZnJhbWVzPTAgd2VpZ2h0cD0wIGtleWludD0xIGtleWludF9taW49MSBzY2VuZWN1dD00MCBpbnRyYV9yZWZyZXNoPTAgcmM9Y3JmIG1idHJlZT0wIGNyZj0yMy4wIHFjb21wPTAuNjAgcXBtaW49MCBxcG1heD02OSBxcHN0ZXA9NCBpcF9yYXRpbz0xLjQwIGFxPTE6MS4wMACAAAAAC2WIhAS8mKAAOKOA";
 
       const statusEl = document.getElementById("status");
       const statusTextEl = document.getElementById("status-text");
@@ -352,6 +450,9 @@
       const textInputEl = document.getElementById("text-input");
       const textSendBtn = document.getElementById("text-send-btn");
       const sentCounterEl = document.getElementById("sent-counter");
+      const keepAwakeBtnEl = document.getElementById("keep-awake-btn");
+      const keepAwakeLabelEl = document.getElementById("keep-awake-label");
+      const keepAwakeVideoEl = document.getElementById("keep-awake-video");
 
       let ws = null;
       let isConnected = false;
@@ -361,6 +462,12 @@
       let lastSentAt = 0;
       let lastTextSentAt = 0;
       let sentCount = 0;
+
+      let keepAwakeEnabled = loadKeepAwakePreference();
+      let keepAwakeActive = false;
+      let keepAwakePending = false;
+      let wakeLockSentinel = null;
+      let keepAwakeAttemptSeq = 0;
 
       // Reactions come from the server's "config" message right after connecting,
       // so the server stays the single source of truth for the default set.
@@ -539,12 +646,198 @@
         spawnFeedback({ kind: "text", value: "💬" }, textSendBtn.getBoundingClientRect());
       });
 
-      document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "visible" && (!ws || ws.readyState > WebSocket.OPEN)) {
-          reconnectDelay = 500;
-          connect();
+      function loadKeepAwakePreference() {
+        try {
+          return localStorage.getItem(KEEP_AWAKE_STORAGE_KEY) !== "false";
+        } catch (_err) {
+          return true;
+        }
+      }
+
+      function saveKeepAwakePreference(enabled) {
+        try {
+          localStorage.setItem(KEEP_AWAKE_STORAGE_KEY, enabled ? "true" : "false");
+        } catch (_err) {
+          // Ignore storage restrictions (e.g. private browsing)
+        }
+      }
+
+      function canUseWakeLock() {
+        return Boolean(
+          window.isSecureContext &&
+            "wakeLock" in navigator &&
+            navigator.wakeLock &&
+            typeof navigator.wakeLock.request === "function"
+        );
+      }
+
+      function updateKeepAwakeUI() {
+        keepAwakeBtnEl.classList.remove("active", "pending");
+        keepAwakeBtnEl.setAttribute("aria-checked", keepAwakeEnabled ? "true" : "false");
+
+        if (!keepAwakeEnabled) {
+          keepAwakeLabelEl.textContent = "スリープ防止: OFF";
+          return;
+        }
+
+        if (keepAwakeActive) {
+          keepAwakeBtnEl.classList.add("active");
+          keepAwakeLabelEl.textContent = "スリープ防止: ON";
+        } else if (keepAwakePending) {
+          keepAwakeBtnEl.classList.add("pending");
+          keepAwakeLabelEl.textContent = "スリープ防止: タップで有効";
+        } else {
+          keepAwakeBtnEl.classList.add("active");
+          keepAwakeLabelEl.textContent = "スリープ防止: ON";
+        }
+      }
+
+      async function enableKeepAwake() {
+        if (!keepAwakeEnabled) return;
+        const seq = ++keepAwakeAttemptSeq;
+
+        // 1. Prefer native Screen Wake Lock API when available (HTTPS / localhost)
+        if (canUseWakeLock()) {
+          if (wakeLockSentinel && !wakeLockSentinel.released) {
+            keepAwakeActive = true;
+            keepAwakePending = false;
+            updateKeepAwakeUI();
+            return;
+          }
+          try {
+            const sentinel = await navigator.wakeLock.request("screen");
+            if (!keepAwakeEnabled) {
+              sentinel.release().catch(() => {});
+              return;
+            }
+            if (seq !== keepAwakeAttemptSeq) {
+              sentinel.release().catch(() => {});
+              return;
+            }
+            wakeLockSentinel = sentinel;
+            keepAwakeActive = true;
+            keepAwakePending = false;
+            sentinel.addEventListener(
+              "release",
+              () => {
+                if (wakeLockSentinel === sentinel) {
+                  wakeLockSentinel = null;
+                  keepAwakeActive = false;
+                  if (keepAwakeEnabled && document.visibilityState === "visible") {
+                    keepAwakePending = true;
+                  }
+                  updateKeepAwakeUI();
+                }
+              },
+              { once: true }
+            );
+            updateKeepAwakeUI();
+            return;
+          } catch (_err) {
+            // Fall through to silent video fallback
+          }
+        }
+
+        // 2. Fallback: looping silent inline video (works on plain HTTP LAN IPs)
+        if (!keepAwakeVideoEl.paused && keepAwakeVideoEl.src) {
+          keepAwakeActive = true;
+          keepAwakePending = false;
+          updateKeepAwakeUI();
+          return;
+        }
+
+        if (!keepAwakeVideoEl.src) {
+          keepAwakeVideoEl.muted = true;
+          keepAwakeVideoEl.loop = true;
+          keepAwakeVideoEl.playsInline = true;
+          keepAwakeVideoEl.src = SILENT_VIDEO_DATA_URI;
+        }
+
+        try {
+          await keepAwakeVideoEl.play();
+          if (!keepAwakeEnabled) {
+            keepAwakeVideoEl.pause();
+            return;
+          }
+          if (seq !== keepAwakeAttemptSeq) return;
+          keepAwakeActive = true;
+          keepAwakePending = false;
+        } catch (_err) {
+          if (seq !== keepAwakeAttemptSeq || !keepAwakeEnabled) return;
+          // Autoplay policy requires a user gesture; will retry on first tap
+          keepAwakeActive = false;
+          keepAwakePending = true;
+        }
+        updateKeepAwakeUI();
+      }
+
+      function disableKeepAwake() {
+        keepAwakeAttemptSeq += 1;
+        keepAwakeActive = false;
+        keepAwakePending = false;
+
+        if (wakeLockSentinel) {
+          const sentinel = wakeLockSentinel;
+          wakeLockSentinel = null;
+          sentinel.release().catch(() => {});
+        }
+
+        if (!keepAwakeVideoEl.paused) {
+          keepAwakeVideoEl.pause();
+        }
+
+        updateKeepAwakeUI();
+      }
+
+      function handleFirstUserGesture(event) {
+        if (!keepAwakeEnabled || keepAwakeActive) return;
+        if (keepAwakeBtnEl.contains(event.target)) return;
+        enableKeepAwake();
+      }
+
+      keepAwakeBtnEl.addEventListener("click", () => {
+        if (keepAwakeEnabled && keepAwakePending) {
+          // Clicking while waiting for gesture activates immediately instead of turning off
+          enableKeepAwake();
+          return;
+        }
+
+        keepAwakeEnabled = !keepAwakeEnabled;
+        saveKeepAwakePreference(keepAwakeEnabled);
+        if (keepAwakeEnabled) {
+          enableKeepAwake();
+        } else {
+          disableKeepAwake();
         }
       });
+
+      keepAwakeVideoEl.addEventListener("pause", () => {
+        if (keepAwakeEnabled && !wakeLockSentinel && document.visibilityState === "visible") {
+          keepAwakeActive = false;
+          keepAwakePending = true;
+          updateKeepAwakeUI();
+        }
+      });
+
+      document.addEventListener("pointerdown", handleFirstUserGesture, { capture: true, passive: true });
+      document.addEventListener("click", handleFirstUserGesture, { capture: true, passive: true });
+
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") {
+          if (!ws || ws.readyState > WebSocket.OPEN) {
+            reconnectDelay = 500;
+            connect();
+          }
+          if (keepAwakeEnabled) {
+            enableKeepAwake();
+          }
+        }
+      });
+
+      updateKeepAwakeUI();
+      if (keepAwakeEnabled) {
+        enableKeepAwake();
+      }
 
       renderConfig(currentConfig);
       connect();
