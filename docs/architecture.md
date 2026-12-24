@@ -24,12 +24,16 @@
 ```text
 beampop/
 ├── README.md
+├── CONTRIBUTING.md              # 開発参加・PR の手順
+├── SECURITY.md                  # 脆弱性の報告方法・セキュリティ上の前提
 ├── docs/
 │   ├── usage.md                  # 使い方・発表者モード・トラブルシューティング
 │   ├── architecture.md           # アーキテクチャ・ディレクトリ構成・API仕様（本ファイル）
 │   └── build-and-release.md      # 開発起動・本番ビルド・リリース・自動アップデート手順
 ├── .github/
 │   ├── dependabot.yml            # 依存パッケージ週次更新設定
+│   ├── ISSUE_TEMPLATE/           # 不具合報告・機能提案フォーム
+│   ├── PULL_REQUEST_TEMPLATE.md  # PR テンプレート
 │   └── workflows/
 │       ├── ci.yml                # PR / main 向けテスト・静的チェック
 │       └── release.yml           # macOS (.dmg) / Windows (.exe) 自動ビルド・リリース

@@ -1,0 +1,54 @@
+name: 不具合報告
+description: 正しく動作しない点を報告する
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        脆弱性の場合は、この Issue ではなく [非公開の報告フォーム](https://github.com/Nagatani/beampop/security/advisories/new) をご利用ください。
+  - type: input
+    id: version
+    attributes:
+      label: BeamPop のバージョン
+      placeholder: "0.3.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: 講師用 PC の OS
+      options:
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Windows 11
+        - Windows 10
+        - その他
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: 起きていること
+      description: 期待した動作と、実際の動作を書いてください。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 再現手順
+      placeholder: |
+        1. BeamPop を起動する
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: その他の環境
+      description: 学生側の端末・ブラウザ、ディスプレイ構成、発表ソフトなど（関係する場合）
+  - type: textarea
+    id: logs
+    attributes:
+      label: システム実行ログ
+      description: 設定画面の「システム」タブからコピーできます。IP アドレスやユーザー名などの個人情報は伏せてください。
+      render: text
