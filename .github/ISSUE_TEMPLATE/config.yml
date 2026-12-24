@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 使い方・トラブルシューティング
+    url: https://github.com/Nagatani/beampop/blob/main/docs/usage.md
+    about: 起動しない、スマホから接続できないなどの場合は、まずこちらをご確認ください。
+  - name: 脆弱性の報告（非公開）
+    url: https://github.com/Nagatani/beampop/security/advisories/new
+    about: セキュリティ上の問題は公開 Issue に書かず、こちらから報告してください。

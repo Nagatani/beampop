@@ -51,6 +51,11 @@ cd ../desktop && npm install && npm run dev
 - [アーキテクチャ・API 仕様](docs/architecture.md) — システム構成、ディレクトリ構成、HTTP / WebSocket エンドポイント、アクセス制限
 - [ビルド・リリース・自動アップデート手順](docs/build-and-release.md) — macOS / Windows 本番ビルド、署名鍵設定、`scripts/release.sh` によるリリース手順
 
+## コントリビューション・脆弱性の報告
+
+- 不具合報告や PR の送り方は [CONTRIBUTING.md](CONTRIBUTING.md) を参照してください。
+- 脆弱性は公開 Issue に書かず、[SECURITY.md](SECURITY.md) の手順で非公開で報告してください。
+
 ## ライセンス
 
 [LICENSE](LICENSE) を参照してください。

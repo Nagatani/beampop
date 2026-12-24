@@ -123,6 +123,8 @@ npx tauri signer generate -w ~/.tauri/beampop.key
 ./scripts/release.sh --retag
 ```
 
+> `v*` タグはルールセットで保護されており、作成・付け直し・削除ができるのはリポジトリ管理者だけです。
+
 > プッシュせずにローカルでブランチ・コミット作成だけ行いたい場合は `--no-push` を付けて実行してください。
 
 タグが push されると、GitHub Actions が macOS / Windows インストーラーと署名ファイル・`latest.json` を自動ビルドして GitHub Release を公開します。既存ユーザーは BeamPop のメニュー（**「アップデートを確認...」**）または設定画面の **「ソフトウェアアップデート」** からワンクリックで最新版へ更新できます。
